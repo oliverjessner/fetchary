@@ -285,7 +285,140 @@ export declare function extractSocialInsights(url: string, options?: ExtractionO
 export declare function extractSocialAvatar(url: string, options?: ExtractionOptions): Promise<ProfilePictureResult>;
 export declare const extractProfilePicture: typeof extractSocialAvatar;
 export type ClientConfiguration = ExtractionOptions & { /** Exact hostname or *.hostname rules, applied before per-call overrides. */ domainOptions?: Record<string, ExtractionOptions> };
-export type ExtractorOptions = ClientConfiguration & { maxEntries?: number; maxCacheBytes?: number };
+export type ExtractorOptions = ClientConfiguration & {
+  maxEntries?: number; maxCacheBytes?: number;
+  /** Maximum terminal jobs retained by this client, default 100. Zero retains none. */
+  maxCompletedJobs?: number;
+};
+export type JobId = string;
+export type JobStatus = 'created' | 'running' | 'pausing' | 'paused' | 'cancelling' | 'cancelled' | 'completed' | 'failed';
+export type JobTaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+export type JobExtractionType = ExtractionType | 'analyse';
+export type JobMetadataValue = string | number | boolean | null | JobMetadataValue[] | { [key: string]: JobMetadataValue };
+export type JobMetadata = { [key: string]: JobMetadataValue };
+/** Extraction-specific options are checked against every selected work item. */
+export type JobExtractionOptions = Partial<OptionsMap[ExtractionType] | AnalysisOptions>;
+export type JobTaskOptions = {
+  url: string;
+  extract: readonly JobExtractionType[];
+  options?: JobExtractionOptions;
+};
+type JobCommonOptions = {
+  name?: string;
+  /** Default 1; supported range 1–256, independently for each job. */
+  concurrency?: number;
+  options?: JobExtractionOptions;
+  signal?: AbortSignal;
+  /** JSON object, up to 64 KiB; credentials and sensitive keys are rejected. */
+  metadata?: JobMetadata;
+};
+export type JobOptions = JobCommonOptions & (
+  | { urls: readonly string[]; extract: readonly JobExtractionType[]; tasks?: never }
+  | { tasks: readonly JobTaskOptions[]; urls?: never; extract?: never }
+);
+export type JobError = {
+  name: string;
+  code: 'VALIDATION_ERROR' | 'HTTP_ERROR' | 'BROWSER_ERROR' | 'DNS_ERROR' | 'TIMEOUT' | 'RESOURCE_LIMIT' | 'CANCELLED' | 'AUTHENTICATION_ERROR' | 'ACCESS_RESTRICTED' | 'EXTRACTION_ERROR' | 'FATAL_JOB_ERROR';
+  message: string;
+  status?: number;
+  phase?: 'launch' | 'navigation' | 'post-load-wait' | 'snapshot' | 'cookies';
+  /** The initial executor performs no automatic retries. */
+  retryable: false;
+};
+export type JobProgressCounts = {
+  total: number; pending: number; running: number; completed: number; failed: number; cancelled: number;
+  /** Terminal work items / total × 100. */
+  percentage: number;
+};
+export type JobStatistics = {
+  elapsedMs: number;
+  tasksPerSecond: number;
+  averageTaskDurationMs: number;
+  estimatedRemainingMs: number | null;
+};
+export type JobProgress = {
+  jobId: JobId; status: JobStatus; progress: JobProgressCounts; statistics: JobStatistics;
+};
+export type JobTask = {
+  id: string; jobId: JobId;
+  /** Index of the URL or advanced task in the supplied input. */
+  inputIndex: number;
+  /** Index in that input's extract array. */
+  extractionIndex: number;
+  /** Index in the flattened extraction work list. */
+  workIndex: number;
+  /** Public URLs redact sensitive query values and omit fragments. */
+  url: string;
+  extractionType: JobExtractionType;
+  status: JobTaskStatus;
+  startedAt: string | null; finishedAt: string | null; durationMs: number | null;
+  error?: JobError;
+};
+export type JobStatusSnapshot = {
+  id: JobId; name?: string; status: JobStatus;
+  createdAt: string; startedAt: string | null; finishedAt: string | null;
+  metadata?: JobMetadata;
+  progress: JobProgressCounts;
+};
+export type JobSummary = {
+  id: JobId; name?: string; status: JobStatus;
+  metadata?: JobMetadata;
+  createdAt: string; startedAt: string | null; finishedAt: string | null;
+  total: number; completed: number; failed: number; cancelled: number;
+  durationMs: number; successRate: number;
+  statistics: JobStatistics;
+  error?: JobError;
+};
+/** Discriminating extractionType narrows the existing Fetchary result. */
+export type JobResult = {
+  [K in JobExtractionType]: {
+    jobId: JobId; taskId: string; inputIndex: number; extractionIndex: number; workIndex: number;
+    url: string; extractionType: K; durationMs: number;
+    result: K extends 'analyse' ? AnalysisResult : K extends ExtractionType ? ResultMap[K] : never;
+  }
+}[JobExtractionType];
+export type JobEventMap = {
+  started: JobStatusSnapshot;
+  stateChanged: { previousStatus: JobStatus; status: JobStatus };
+  pausing: JobStatusSnapshot; paused: JobStatusSnapshot; resumed: JobStatusSnapshot;
+  cancelling: JobStatusSnapshot;
+  cancelled: JobSummary; completed: JobSummary; failed: JobSummary;
+  taskStarted: JobTask & { status: 'running' };
+  taskCompleted: JobTask & { status: 'completed' };
+  taskFailed: JobTask & { status: 'failed'; error: JobError };
+  taskCancelled: JobTask & { status: 'cancelled'; error: JobError };
+  progress: JobProgress;
+  result: JobResult;
+  warning: { code: 'LISTENER_ERROR'; message: string; eventType: JobEventType };
+};
+export type JobEventType = keyof JobEventMap;
+export type JobEvent<K extends JobEventType = JobEventType> = {
+  [T in K]: {
+    version: 1; type: T; jobId: JobId; taskId?: string;
+    sequence: number; timestamp: string; data: JobEventMap[T];
+  }
+}[K];
+export type JobEventListener<K extends JobEventType = JobEventType> = (event: JobEvent<K>) => unknown;
+export type Job = {
+  readonly id: JobId; readonly name?: string; readonly createdAt: string;
+  readonly startedAt: string | null; readonly finishedAt: string | null; readonly status: JobStatus;
+  readonly metadata?: JobMetadata;
+  /** Same completion promise on repeated starts; resolves after extraction cleanup. */
+  start(): Promise<JobSummary>;
+  /** Stops new dispatch and resolves once paused or terminal. */
+  pause(): Promise<JobStatusSnapshot>;
+  resume(): Promise<JobSummary>;
+  cancel(): Promise<JobSummary>;
+  getStatus(): JobStatusSnapshot;
+  getProgress(): JobProgress;
+  getSummary(): JobSummary;
+  /** Independent task metadata snapshots, never extraction options or payloads. */
+  getTasks(): JobTask[];
+  on<K extends JobEventType>(event: K, listener: JobEventListener<K>): Job;
+  off<K extends JobEventType>(event: K, listener: JobEventListener<K>): Job;
+  once<K extends JobEventType>(event: K, listener: JobEventListener<K>): Job;
+  subscribe(listener: JobEventListener): () => void;
+};
 export type CaptureCacheStats = {
   hits: number; misses: number; deduplicated: number; loads: number; failures: number;
   evictions: number; expired: number; bypasses: number; entries: number; bytes: number;
@@ -295,6 +428,14 @@ export type Extractor = {
   /** Merge validated capture defaults for future calls on this client. */
   configure(options: ClientConfiguration): Extractor;
   getCacheStats(): CaptureCacheStats;
+  /** Snapshot configuration and register work without starting requests. */
+  createJob(options: JobOptions): Job;
+  getJob(jobId: JobId): Job | undefined;
+  listJobs(): JobStatusSnapshot[];
+  /** Only terminal jobs can be removed; unknown IDs return false. */
+  removeJob(jobId: JobId): boolean;
+  /** Remove all retained terminal jobs, returning the number removed. */
+  clearJobs(): number;
   analyse: typeof analyse; extract: typeof extract; extractText: typeof extractText; extractHtml: typeof extractHtml; extractLinks: typeof extractLinks; extractDocuments: typeof extractDocuments; extractVideos: typeof extractVideos; extractPrice: typeof extractPrice; extractMetadata: typeof extractMetadata; extractStructuredData: typeof extractStructuredData; extractTrackerIntelligence: typeof extractTrackerIntelligence; extractEmails: typeof extractEmails; extractTelephone: typeof extractTelephone; extractFavicon: typeof extractFavicon; extractImages: typeof extractImages; extractSelector: typeof extractSelector; extractSocialLinks: typeof extractSocialLinks; extractSocialInsights: typeof extractSocialInsights; extractSocialAvatar: typeof extractSocialAvatar; extractProfilePicture: typeof extractProfilePicture; clearCache(): void;
 };
 export declare function createExtractor(options?: ExtractorOptions): Extractor;

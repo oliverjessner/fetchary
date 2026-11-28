@@ -1,7 +1,8 @@
-# 2.3.0
+# 3.0.0
 
 - Add 13 immutable request profiles
-- Avatar results use top-level `profile` for request-profile metadata; the social account ID remains at `data.profile` and is also available as `socialProfile`.
+- Add an in-memory library Job & Event API with explicit start, bounded concurrent extraction, live results/progress, cooperative pause/resume, cancellation and bounded terminal-job retention.
+- Add typed job/event contracts and library integration documentation. Existing extraction methods and the CLI keep their existing behavior.
 
 # 2.2.2
 

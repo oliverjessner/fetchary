@@ -32,7 +32,7 @@ function domainRules(value, defaults, validate) {
     let url;
     try { url = new URL(`https://${host}`); } catch {}
     if (!url || !host || host !== host.trim() || /[\s/:@?#*\\]/.test(host) || url.port || url.pathname !== '/') throw new FetcharyValidationError('domainOptions keys must be hostnames or *.hostname patterns');
-    for (const key of ['domainOptions', 'maxEntries', 'maxCacheBytes']) if (Object.hasOwn(settings, key)) throw new FetcharyValidationError(`${key} is not a domain override`);
+    for (const key of ['domainOptions', 'maxEntries', 'maxCacheBytes', 'maxCompletedJobs']) if (Object.hasOwn(settings, key)) throw new FetcharyValidationError(`${key} is not a domain override`);
     const normalized = validate(mergeOptions(defaults, settings));
     const key = `${wildcard ? '*.' : ''}${url.hostname}`;
     if (Object.hasOwn(rules, key)) throw new FetcharyValidationError('duplicate normalized domainOptions hostname');

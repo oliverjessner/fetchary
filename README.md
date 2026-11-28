@@ -91,6 +91,27 @@ main().catch(console.error);
 
 See the [library documentation](docs/LIBRARY.md) for all methods and options.
 
+For a collection of pages, create a job and handle each result as it arrives:
+
+```js
+const { createExtractor } = require('fetchary');
+
+async function main() {
+    const client = createExtractor({ mode: 'http' });
+    const job = client.createJob({
+        urls: ['https://example.com', 'https://example.org'],
+        extract: ['metadata', 'emails'],
+        concurrency: 2,
+    });
+    job.on('result', event => console.log(event.data.result));
+    console.log(await job.start());
+}
+main().catch(console.error);
+```
+
+Jobs start only when requested, can pause or cancel, and run in the current
+process. See [jobs and events](docs/JOBS.md) for integration examples.
+
 ## Read pages and discover assets
 
 Read a page as plain text, keep its HTML or select a specific element.

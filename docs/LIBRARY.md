@@ -375,6 +375,70 @@ resource-type arrays. `configure({ domainOptions: rules })` replaces the entire
 rule map; `domainOptions: undefined` removes it. Invalid merged settings leave
 the previous configuration intact.
 
+## Jobs and events
+
+Use a client job when an application needs to process several URLs or extraction
+types and receive results as soon as they are available:
+
+```js
+const { createExtractor } = require('fetchary');
+
+async function main() {
+    const client = createExtractor({ mode: 'auto', maxCompletedJobs: 100 });
+    const job = client.createJob({
+        name: 'Company research',
+        urls: ['https://example.com', 'https://example.org'],
+        extract: ['metadata', 'emails'],
+        concurrency: 2,
+        metadata: { projectId: 'research-2026' },
+    });
+
+    job.on('result', event => console.log(event.data.taskId, event.data.result));
+    job.on('progress', event => console.log(event.data.progress.percentage));
+    const summary = await job.start();
+    console.log(summary.completed, summary.failed);
+    client.removeJob(job.id);
+}
+main().catch(console.error);
+```
+
+`createJob()` validates and snapshots configuration without starting network
+requests. `start()` is explicit. A URL with two extraction types produces two
+work items, each using the existing extraction API and request-profile manager.
+`analyse` is also supported as one work item. Configuration already captured by
+a job is unaffected by later `client.configure()` calls.
+
+`client.getJob(id)` returns the job or `undefined`; `client.listJobs()` returns
+independent status snapshots. `removeJob(id)` removes only terminal jobs, while
+`clearJobs()` removes all retained terminal jobs and returns their count. A client
+retains at most `maxCompletedJobs` terminal jobs (default 100, zero retains none),
+evicting the oldest finished jobs without cancelling active or unstarted jobs.
+Set this limit only when creating the extractor.
+
+Jobs provide `start()`, `pause()`, `resume()`, `cancel()`, `getStatus()`,
+`getProgress()`, `getSummary()`, `getTasks()`, `on()`, `off()`, `once()` and
+`subscribe()`. `subscribe(listener)` observes every event and returns an
+unsubscribe function. Named and all-event listeners receive typed, versioned
+envelopes with per-job sequence numbers and UTC timestamps.
+
+`start()` returns the same completion promise on repeated calls. It resolves
+with a lightweight summary after execution and cleanup, including when tasks
+fail or the job is cancelled. Individual extraction failures do not stop other
+tasks. Invalid configuration and lifecycle operations throw validation errors.
+Pause lets active extractions finish; cancellation aborts them. There are no
+automatic retries.
+
+Results are notifications, rather than a retained result collection. Async
+listener completion is not awaited; consumers manage their own writes and
+backpressure. Every job extraction receives an AbortSignal, so the current
+capture policy bypasses completed-capture caching and in-flight deduplication.
+One `analyse` work item still shares its capture across all eleven sections.
+
+Jobs run in memory, do not survive a process restart, and have per-job
+concurrency (default 1). They add no transport server, scheduler or persistence.
+See the complete [Job & Event API reference](JOBS.md) for configuration, event
+schemas, state transitions, errors, memory limits and TypeScript examples.
+
 ## API
 
 All extraction methods return promises. `extract(url, { type, ...options })`

@@ -31,6 +31,8 @@ const { structuredData } = require('./structured-data');
 const { trackerIntelligence } = require('./tracker-intelligence');
 const { extractPrices, normalizePriceContext } = require('./price');
 const { consentMetadata } = require('../capture/consent-wall');
+const { createJobRegistry } = require('../jobs');
+const { snapshot } = require('../jobs/snapshot');
 
 const clientCache = Symbol('captureCache');
 const analysisSession = Symbol('analysisSession');
@@ -529,12 +531,32 @@ function createExtractor(options = {}) {
   const manager = options[profileManagerOption] || createProfileManager();
   let defaults = { ...options, ...validateProfileOptions(options), headers: settings.headers, blockedResourceTypes: settings.blockedResourceTypes };
   defaults.domainOptions = domainRules(options.domainOptions, defaults, extractionOptions);
+  const jobs = createJobRegistry({ maxCompletedJobs: options.maxCompletedJobs,
+    execute: (task, signal) => task.extractionType === 'analyse'
+      ? analyse(task.url, { ...task.options, signal })
+      : extract(task.url, { ...task.options, type: task.extractionType, signal }),
+  });
   const client = {
     clearCache: () => cache.clear(),
     getCacheStats: () => cache.stats(),
+    createJob(jobOptions) {
+      // Capture configuration now; keep the owning client's cache and rotation
+      // manager so job work has the same isolation as ordinary client calls.
+      const capturedDefaults = snapshot(defaults);
+      return jobs.create(jobOptions, (overrides, task) => {
+        const effective = snapshot(optionsForDomain(task.url, capturedDefaults, overrides));
+        const validated = extractionOptions(effective);
+        return { ...effective, ...validateProfileOptions(effective), headers: validated.headers,
+          blockedResourceTypes: validated.blockedResourceTypes, [clientCache]: cache, [profileManagerOption]: manager };
+      });
+    },
+    getJob: id => jobs.get(id),
+    listJobs: () => jobs.list(),
+    removeJob: id => jobs.remove(id),
+    clearJobs: () => jobs.clear(),
     configure(updates) {
       validateOptionsObject(updates);
-      for (const name of ['maxEntries', 'maxCacheBytes']) if (Object.hasOwn(updates, name)) throw new FetcharyValidationError(`${name} can only be set when creating an extractor`);
+      for (const name of ['maxEntries', 'maxCacheBytes', 'maxCompletedJobs']) if (Object.hasOwn(updates, name)) throw new FetcharyValidationError(`${name} can only be set when creating an extractor`);
       const next = mergeOptions(defaults, updates);
       const settings = extractionOptions(next);
       const rules = domainRules(next.domainOptions, next, extractionOptions);
