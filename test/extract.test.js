@@ -9,9 +9,9 @@ const test = require('node:test');
 const zlib = require('node:zlib');
 const actualApi = require('../src');
 const { FetcharyValidationError, FetcharyNotFoundError, FetcharyFetchError } = actualApi;
-const extract = (url, options) => actualApi.extract(url, { allowPrivateNetwork: true, ...options });
-const extractFavicon = (url, options) => actualApi.extractFavicon(url, { mode: 'http', allowPrivateNetwork: true, ...options });
-const extractProfilePicture = (url, options) => actualApi.extractProfilePicture(url, { allowPrivateNetwork: true, ...options });
+const extract = (url, options) => actualApi.extract(url, { profileRotation: 'off', allowPrivateNetwork: true, ...options });
+const extractFavicon = (url, options) => actualApi.extractFavicon(url, { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, ...options });
+const extractProfilePicture = (url, options) => actualApi.extractProfilePicture(url, { profileRotation: 'off', allowPrivateNetwork: true, ...options });
 const { main } = require('../cli/index');
 const { imageDimensions } = require('../src/extract/images');
 
@@ -195,7 +195,7 @@ test('favicon binary option works through the dispatcher and clients without cac
   const body = png(32, 32);
   const requests = [];
   const fetch = fixtureFetch({ [url]: '<link rel="icon" href="/icon.png">', 'https://example.test/icon.png': [body, 'image/png'] }, requests);
-  const options = { mode: 'http', allowPrivateNetwork: true, fetch };
+  const options = { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch };
   for (const api of [actualApi, actualApi.createExtractor(options)]) {
     const first = await api.extract(url, { ...options, type: 'favicon', binary: true });
     first.data.fill(0);

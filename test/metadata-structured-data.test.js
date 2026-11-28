@@ -11,7 +11,7 @@ const emptyMetadata = { title: null, description: null, canonical: null, languag
 const coreMetadata = data => Object.fromEntries(Object.keys(emptyMetadata).map(key => [key, data[key]]));
 const rawStructuredData = ({ jsonLd, microdata, errors }) => ({ jsonLd, microdata, errors });
 const ld = value => `<script type="application/ld+json">${JSON.stringify(value)}</script>`;
-function options(html, extra = {}) { return { mode: 'http', allowPrivateNetwork: true, fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }), ...extra }; }
+function options(html, extra = {}) { return { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }), ...extra }; }
 async function cli(type, flags, settings) {
   let stdout = ''; let stderr = '';
   const code = await main(['extract', type, url, ...flags], { options: settings, stdout: { write: value => { stdout += value; } }, stderr: { write: value => { stderr += value; } } });
@@ -174,7 +174,7 @@ test('real Chromium and HTTP CLI capture rendered metadata and structured object
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   const target = `http://127.0.0.1:${server.address().port}/`;
-  const settings = { mode: 'browser', waitAfterLoad: 0, allowPrivateNetwork: true, timeout: 5000 };
+  const settings = { mode: 'browser', waitAfterLoad: 0, profileRotation: 'off', allowPrivateNetwork: true, timeout: 5000 };
   const metadata = await api.extractMetadata(target, settings); assert.equal(metadata.data.title, 'Rendered title'); assert.equal(metadata.data.publishedAt, '2026-10-16'); assert.equal(metadata.data.language, 'de');
   const structured = await api.extractStructuredData(target, settings); assert.equal(structured.cache.hit, true); assert.equal(structured.data.jsonLd.length, 2); assert.deepEqual(structured.data.microdata[0].properties.name, ['Rendered person']);
   for (const type of ['metadata', 'structured-data']) {

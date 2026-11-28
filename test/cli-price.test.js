@@ -10,7 +10,7 @@ const {main}=require('../cli');
 const api=require('../src');
 const url='https://example.test/product';
 const html='<script type="application/ld+json">{"@type":"Product","name":"Example Product","offers":{"@type":"Offer","price":"99.90","priceCurrency":"EUR"}}</script><main id="product"><h1>Example Product</h1><span class="current-price">89,90 €</span></main>';
-const settings=()=>({mode:'http',allowPrivateNetwork:true,fetch:async()=>new Response(html,{headers:{'content-type':'text/html'}})});
+const settings=()=>({mode:'http',profileRotation:'off',allowPrivateNetwork:true,fetch:async()=>new Response(html,{headers:{'content-type':'text/html'}})});
 async function cli(flags=[],options=settings(),extra={}) {
   let stdout='';let stderr='';const code=await main(['extract','price',url,...flags],{options,stdout:{write:value=>stdout+=value},stderr:{write:value=>stderr+=value},...extra});
   return {code,stdout,stderr};
@@ -57,7 +57,7 @@ test('spawned native CLI and library retain equivalent conflict payloads',async 
   const child=spawn(process.execPath,[path.join(__dirname,'../cli/index.js'),'extract','price',target,'--mode','http','--allow-private-network','--json','--no-history']);
   let stdout='';let stderr='';child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);
   assert.equal(await new Promise(resolve=>child.on('close',resolve)),0,stderr);assert.equal(stderr,'');
-  const library=await api.extractPrice(target,{mode:'http',allowPrivateNetwork:true});
+  const library=await api.extractPrice(target,{mode:'http',profileRotation:'off',allowPrivateNetwork:true});
   const strip=value=>JSON.parse(JSON.stringify(value,(key,value)=>key==='capturedAt'?undefined:value));
   assert.deepEqual(strip(JSON.parse(stdout).data),strip(library.data));
 });

@@ -32,7 +32,7 @@ function faviconFixture() {
 
 test('client configuration permits a large favicon homepage and keeps overrides, caches and clients isolated', async () => {
   const fixture = faviconFixture();
-  const options = { mode: 'http', allowPrivateNetwork: true, fetch: fixture.fetch };
+  const options = { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch: fixture.fetch };
   const client = api.createExtractor({ ...options, maxResponseBytes: 2 * MiB });
   const other = api.createExtractor({ ...options, maxResponseBytes: 2 * MiB });
 
@@ -67,7 +67,7 @@ test('invalid client configuration fails synchronously without partially replaci
   const observedHeaders = [];
   const content = '<p>' + 'x'.repeat(80) + '</p>';
   const client = api.createExtractor({
-    mode: 'http', allowPrivateNetwork: true, maxResponseBytes: 128,
+    mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, maxResponseBytes: 128,
     headers: { 'x-config': 'original' },
     fetch: async (_target, options) => {
       observedHeaders.push(new Headers(options.headers).get('x-config'));
@@ -100,7 +100,7 @@ test('configuration snapshots headers and preserves defaults for a capture alrea
   const headers = [];
   const content = '<p>' + 'x'.repeat(100) + '</p>';
   const client = api.createExtractor({
-    mode: 'http', allowPrivateNetwork: true, maxResponseBytes: 256,
+    mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, maxResponseBytes: 256,
     headers: { 'x-config': 'old' },
     fetch: async (_target, options) => {
       headers.push(new Headers(options.headers).get('x-config'));

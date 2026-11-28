@@ -28,7 +28,7 @@ function fixtureFetch(name, requests = []) {
 function captureOptions(name, options = {}) {
   return {
     url: `${origin}/${name}/`, timeout: 7000, waitAfterLoadMs: 350,
-    maxResponseBytes: 2 * 1024 * 1024, allowPrivateNetwork: true,
+    maxResponseBytes: 2 * 1024 * 1024, profileRotation: 'off', allowPrivateNetwork: true,
     userAgent: 'fetchary/consent-test', fetch: fixtureFetch(name), ...options,
   };
 }
@@ -252,7 +252,7 @@ test('long consent walls trigger automatic rendering while HTTP remains HTTP-onl
   let launches = 0;
   const requests = [];
   const client = createExtractor({
-    allowPrivateNetwork: true, fetch: fixtureFetch('long-wall', requests),
+    profileRotation: 'off', allowPrivateNetwork: true, fetch: fixtureFetch('long-wall', requests),
     waitAfterLoad: 150, timeout: 7000,
     launchBrowser: async options => {
       launches++;
@@ -280,7 +280,7 @@ test('long consent walls trigger automatic rendering while HTTP remains HTTP-onl
 test('consent policies isolate browser cache entries and unresolved walls are never retained', async () => {
   let launches = 0;
   const client = createExtractor({
-    allowPrivateNetwork: true, fetch: fixtureFetch('onetrust'), mode: 'browser',
+    profileRotation: 'off', allowPrivateNetwork: true, fetch: fixtureFetch('onetrust'), mode: 'browser',
     waitAfterLoad: 100, timeout: 7000,
     launchBrowser: async options => {
       launches++;
@@ -319,7 +319,7 @@ test('consent policy validates before any network or browser work', async () => 
   for (const consent of ['invalid', '', null, true, 0]) {
     assert.throws(() => createExtractor({ consent }), /consent/i);
     await assert.rejects(require('../src').extractText(`${origin}/`, {
-      consent, allowPrivateNetwork: true,
+      consent, profileRotation: 'off', allowPrivateNetwork: true,
       fetch: async () => { requests++; return response(fixture('editorial')); },
     }), /consent/i);
   }
@@ -356,27 +356,32 @@ test('the last consent click is verified when its completion exhausts the post-l
   let clicks = 0;
   const capture = new BrowserCapture({ launch: async options => {
     const browser = await require('../test-support/browser.cjs').launch(options);
-    const newPage = browser.newPage.bind(browser);
-    browser.newPage = async () => {
-      const page = await newPage();
-      const frame = page.mainFrame();
-      const evaluateHandle = frame.evaluateHandle.bind(frame);
-      frame.evaluateHandle = async (...args) => {
-        const handle = await evaluateHandle(...args);
-        if (args[1]?.operation === 'element' && args[1]?.mode === 'accept') {
-          const element = handle.asElement();
-          const click = element.click.bind(element);
-          element.click = async () => {
-            await click();
-            clicks++;
-            // The website has handled the native click, but its protocol
-            // acknowledgement arrives only after the interaction budget.
-            await new Promise(resolve => setTimeout(resolve, waitAfterLoadMs + 100));
-          };
-        }
-        return handle;
+    const createContext = browser.createBrowserContext.bind(browser);
+    browser.createBrowserContext = async () => {
+      const context = await createContext();
+      const newPage = context.newPage.bind(context);
+      context.newPage = async () => {
+        const page = await newPage();
+        const frame = page.mainFrame();
+        const evaluateHandle = frame.evaluateHandle.bind(frame);
+        frame.evaluateHandle = async (...args) => {
+          const handle = await evaluateHandle(...args);
+          if (args[1]?.operation === 'element' && args[1]?.mode === 'accept') {
+            const element = handle.asElement();
+            const click = element.click.bind(element);
+            element.click = async () => {
+              await click();
+              clicks++;
+              // The website has handled the native click, but its protocol
+              // acknowledgement arrives only after the interaction budget.
+              await new Promise(resolve => setTimeout(resolve, waitAfterLoadMs + 100));
+            };
+          }
+          return handle;
+        };
+        return page;
       };
-      return page;
+      return context;
     };
     return browser;
   } });

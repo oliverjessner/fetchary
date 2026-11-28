@@ -1,6 +1,7 @@
-# Unreleased
+# 2.3.0
 
-- Install Chrome in Homebrew's post-install phase after binary relocation, preserving its prebuilt libraries and avoiding Widevine Mach-O header failures.
+- Add 13 immutable request profiles
+- Avatar results use top-level `profile` for request-profile metadata; the social account ID remains at `data.profile` and is also available as `socialProfile`.
 
 # 2.2.2
 

@@ -27,6 +27,45 @@ type CountryCode =
 
 export type ExtractionType = 'text' | 'html' | 'favicon' | 'images' | 'videos' | 'avatar' | 'selector' | 'social-links' | 'social-insights' | 'emails' | 'telephone' | 'links' | 'documents' | 'metadata' | 'structured-data' | 'tracker-intelligence' | 'price';
 export type CaptureMode = 'auto' | 'http' | 'browser';
+export type BuiltInProfileId = 'notebook-1' | 'notebook-2' | 'notebook-3' | 'desktop-1' | 'desktop-2' | 'desktop-3' | 'mobile-1' | 'mobile-2' | 'mobile-3' | 'tablet-1' | 'tablet-2' | 'tablet-3' | 'fetchary-native';
+export type ProfileCategory = 'notebook' | 'desktop' | 'mobile' | 'tablet' | 'native' | 'custom';
+export type ProfileRotationStrategy = 'round-robin' | 'random' | 'off';
+export type ProfileViewport = { width: number; height: number };
+export type RequestProfile = {
+  id: string; name?: string; description?: string; category?: ProfileCategory;
+  userAgent?: string; headers?: Record<string, string>; acceptLanguage?: string;
+  locale?: string; timezone?: string; viewport?: ProfileViewport;
+  deviceScaleFactor?: number; isMobile?: boolean; hasTouch?: boolean;
+  colorScheme?: 'light' | 'dark' | 'no-preference'; reducedMotion?: 'reduce' | 'no-preference';
+  /** Set by Fetchary for returned profiles; built-ins cannot be changed. */
+  readonly builtIn?: boolean;
+};
+export type ProfileOptions = {
+  /** Custom-profile lookup directory; library rotation stays in memory. */
+  profileDir?: string;
+  /** Fixed profile; implicitly disables rotation. */
+  profile?: BuiltInProfileId | string | RequestProfile;
+  /** Ordered, non-empty rotation pool; defaults to all 13 built-in profiles. */
+  profiles?: Array<BuiltInProfileId | string>;
+  /** Default round-robin. Authentication defaults to off with fetchary-native. */
+  profileRotation?: ProfileRotationStrategy;
+};
+export type ProfileMetadata = {
+  id: string; name: string; category: ProfileCategory; rotation: ProfileRotationStrategy; builtIn: boolean;
+  viewport?: ProfileViewport;
+  /** Property names only: header values and authentication data are never exposed. */
+  applied: { http: string[]; browser: string[] };
+  ignored: string[];
+};
+export type ProfileStorageOptions = { /** Default ~/.fetchary/profiles. */ profileDir?: string; signal?: AbortSignal };
+export type ProfileExport = { version: 1; profiles: RequestProfile[] };
+export declare function listProfiles(options?: ProfileStorageOptions): Promise<RequestProfile[]>;
+export declare function getProfile(id: string, options?: ProfileStorageOptions): Promise<RequestProfile>;
+export declare function createProfile(profile: RequestProfile, options?: ProfileStorageOptions): Promise<RequestProfile>;
+export declare function updateProfile(id: string, changes: Partial<RequestProfile>, options?: ProfileStorageOptions): Promise<RequestProfile>;
+export declare function deleteProfile(id: string, options?: ProfileStorageOptions): Promise<{ id: string; removed: boolean }>;
+export declare function importProfiles(data: RequestProfile[] | ProfileExport, options?: ProfileStorageOptions): Promise<RequestProfile[]>;
+export declare function exportProfiles(options?: ProfileStorageOptions): Promise<ProfileExport>;
 export type ConsentMode = 'reject' | 'accept' | 'off';
 export type ConsentStatus = 'not_detected' | 'handled' | 'failed' | 'unsupported' | 'blocked';
 export type ConsentMetadata = {
@@ -52,7 +91,7 @@ export type CaptureBrowser = {
   createBrowserContext?(): Promise<{ newPage(): Promise<CapturePage>; setCookie(...cookies: CaptureCookieData[]): Promise<void>; close(): Promise<void> }>;
   close(): Promise<void>;
 };
-export type ExtractionOptions = {
+export type ExtractionOptions = ProfileOptions & {
   /** Use cookies explicitly saved by login(); authenticated captures bypass caches. */
   session?: string;
   /** Default ~/.fetchary/sessions; requires session for extraction. */
@@ -107,6 +146,7 @@ export type ExtractionMetadata = {
   extractedAt: string;
   captureMode: 'http' | 'browser'; status: number; contentType: string | null;
   dismissedOverlays: string[]; consent: ConsentMetadata; cache: { hit: boolean; ageMs: number; ttlMs: number };
+  profile: ProfileMetadata;
 };
 export type ExtractionResult<T, K extends ExtractionType = ExtractionType> = ExtractionMetadata & { type: K; data: T };
 export type ContentResult<K extends 'text' | 'html' = 'text' | 'html'> = ExtractionResult<string, K> & { content: string; format: K };
@@ -117,7 +157,7 @@ export type ExtractedImage = { url: string; width: number | null; height: number
 export type FaviconResult<Binary extends boolean = false> = ExtractionResult<Binary extends true ? Buffer : ExtractedImage, 'favicon'> & { image: ExtractedImage };
 export type FaviconsResult = ExtractionResult<ExtractedImage[], 'favicon'> & { image: ExtractedImage; images: ExtractedImage[] };
 export type AvatarData = { platform: Platform; profile: string | null; image: ExtractedImage };
-export type ProfilePictureResult = ExtractionResult<AvatarData, 'avatar'> & AvatarData & { vendor: string };
+export type ProfilePictureResult = ExtractionResult<AvatarData, 'avatar'> & Omit<AvatarData, 'profile'> & { socialProfile: string | null; vendor: string };
 export type ImageLink = { url: string; alt: string; width: number | null; height: number | null; source: ImageSource; originalAttribute: string; resolutionVerified: false; stylesheetUrl?: string };
 export type ImagesResult = ExtractionResult<ImageLink[], 'images'> & { images: ImageLink[] };
 export type SelectorResult = ExtractionResult<{ matched: boolean; values: Array<string | null> }, 'selector'> & { content: string; format: 'text' | 'html' };
@@ -213,6 +253,7 @@ export type AnalysisDiagnostics = {
   requests: number; decodedBytes: number; httpMs: number; browserMs: number;
   rawSnapshotBytes: number; renderedSnapshotBytes: number; cacheHits: number;
   fallbackReasons: string[]; durationMs: number; sectionMs: Partial<Record<AnalysisType, number>>;
+  profile: ProfileMetadata;
 };
 export type AnalysisResult = ExtractionMetadata & { type: 'analyse'; results: AnalysisResults; errors: Partial<Record<AnalysisType, AnalysisIssue>>; summary: { succeeded: number; failed: number }; diagnostics: AnalysisDiagnostics };
 export declare function analyse(url: string, options?: AnalysisOptions): Promise<AnalysisResult>;

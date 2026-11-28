@@ -6,6 +6,7 @@ const { FetcharyBrowserError } = require('../errors');
 const { browserInstallHint } = require('./browser-install');
 const { launchBrowser } = require('./browser-runtime');
 const { browserRequestBodies } = require('./browser-request-body');
+const { applyBrowserProfile } = require('../profiles/browser');
 const { createConsentHandler } = require('./consent');
 const { discoverVendors, prepareVendorPage, dismissVendorOverlays, prepareVendorSnapshot } = require('../vendors');
 
@@ -65,21 +66,37 @@ class BrowserCapture {
   constructor(options = {}) {
     this.getVendors = options.getVendors || discoverVendors;
     this.launch = options.launch || launchBrowser;
-    this.browserPromise = null;
-    this.browser = null;
+    this.browserPool = new Map();
+    this.browserRecords = new Set();
   }
 
   async _getBrowser(options) {
-    if (!this.browserPromise) {
-      this.browserPromise = Promise.resolve()
+    // Language and certificate policy are browser-wide launch settings. Pages
+    // with different values cannot share a browser process.
+    const key = JSON.stringify([options.browserLanguage || null, options.insecure !== false]);
+    let record = this.browserPool.get(key);
+    if (!record) {
+      record = { browser: null, claimed: false, closed: false };
+      this.browserRecords.add(record);
+      this.browserPool.set(key, record);
+      record.promise = Promise.resolve()
         .then(() => this.launch({ headless: true, acceptInsecureCerts: options.insecure !== false, timeout: options.timeout, signal: options.signal, args: ['--disable-background-networking', '--disable-quic', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(options.browserLanguage ? [`--lang=${options.browserLanguage}`] : [])] }))
-        .then(browser => { this.browser = browser; return browser; })
+        .then(browser => { record.browser = browser; return browser; })
         .catch(cause => {
-          this.browserPromise = null;
+          if (this.browserPool.get(key) === record) this.browserPool.delete(key);
+          this.browserRecords.delete(record);
           throw browserError('could not launch Chromium', options, cause, 'launch');
         });
     }
-    return this.browserPromise;
+    const browser = await record.promise;
+    if (typeof browser.createBrowserContext !== 'function') {
+      // Legacy custom launchers without contexts receive a dedicated process
+      // for each capture, so no independent captures can share browser state.
+      if (record.claimed) return this._getBrowser(options);
+      record.claimed = true;
+      if (this.browserPool.get(key) === record) this.browserPool.delete(key);
+    }
+    return browser;
   }
 
   async capture(options) {
@@ -95,7 +112,8 @@ class BrowserCapture {
     const activeRequests = new Set();
     let page;
     let requestBodies;
-    let cookieContext;
+    let context;
+    let browser;
     let navigation;
     let suppliedDocument = false;
     const checkRequestErrors = () => {
@@ -103,23 +121,36 @@ class BrowserCapture {
     };
     try {
       signal.throwIfAborted();
-      const browser = await abortable(this._getBrowser(options), signal).catch(cause => {
+      browser = await abortable(this._getBrowser(options), signal).catch(cause => {
         throw browserError('could not launch Chromium', options, cause, 'launch');
       });
       try {
+        if (typeof browser.createBrowserContext === 'function') {
+          // Retain cleanup even when a custom context creation finishes after
+          // cancellation has already returned control to the caller.
+          const pendingContext = Promise.resolve(browser.createBrowserContext()).then(created => {
+            if (signal.aborted) { Promise.resolve(created.close()).catch(() => {}); }
+            else context = created;
+            return created;
+          });
+          await abortable(pendingContext, signal);
+        }
         if (options.cookieJar) {
           try {
-            if (typeof browser.createBrowserContext !== 'function') throw new Error();
-            cookieContext = await abortable(browser.createBrowserContext(), signal);
-            if (typeof cookieContext.setCookie !== 'function') throw new Error();
-            await abortable(cookieContext.setCookie(...options.cookieJar.browserCookies()), signal);
+            if (!context || typeof context.setCookie !== 'function') throw new Error();
+            await abortable(context.setCookie(...options.cookieJar.browserCookies()), signal);
           } catch {
             // Protocol errors may serialize the credentials passed to Chromium.
             throw new FetcharyBrowserError(`could not import ${options.session ? 'saved session' : options.cookiesFromBrowser ? 'browser cookies' : 'cookieFile'} into the browser context`, {url:options.url, phase:'cookies'});
           }
         }
-        page = await abortable((cookieContext || browser).newPage(), signal);
-        if (options.userAgent && typeof page.setUserAgent === 'function') await page.setUserAgent(options.userAgent);
+        const pendingPage = Promise.resolve((context || browser).newPage()).then(created => {
+          if (signal.aborted) { Promise.resolve(created.close()).catch(() => {}); }
+          else page = created;
+          return created;
+        });
+        await abortable(pendingPage, signal);
+        await applyBrowserProfile(page, options, signal);
         if (!options.passiveTrackerCapture) requestBodies = await browserRequestBodies(page, signal);
         if (typeof page.setRequestInterception === 'function') {
           await page.setRequestInterception(true);
@@ -141,6 +172,12 @@ class BrowserCapture {
                 }
                 if (!request.isNavigationRequest() && (options.blockedResourceTypes || []).includes(request.resourceType?.())) return await request.abort();
                 const headersForRequest = new Headers(request.headers());
+                // Profile language defaults also belong on cross-origin
+                // subresources. Explicit caller headers remain origin-scoped.
+                if (options.resolvedProfile && !(options.scopedHeaderNames || []).includes('accept-language')) {
+                  const language = new Headers(options.headers).get('accept-language');
+                  if (language) headersForRequest.set('accept-language', language);
+                }
                 if (new URL(request.url()).origin === new URL(options.url).origin) {
                   for (const [name, value] of new Headers(options.headers)) headersForRequest.set(name, value);
                 }
@@ -219,25 +256,36 @@ class BrowserCapture {
       if (page) {
         try { await page.close(); } catch {}
       }
-      if (cookieContext) {
-        try { await cookieContext.close(); } catch {}
+      if (context) {
+        try { await context.close(); } catch {}
       }
       await Promise.allSettled([...activeRequests]);
       await requestBodies?.close();
+      if (browser && typeof browser.createBrowserContext !== 'function') {
+        for (const record of this.browserRecords) {
+          if (record.browser !== browser) continue;
+          this.browserRecords.delete(record);
+          record.closed = true;
+          try { await browser.close(); } catch {}
+        }
+      }
     }
   }
 
   async close() {
-    const promise = this.browserPromise;
-    const browser = this.browser;
-    this.browserPromise = null;
-    this.browser = null;
-    if (browser) {
-      try { await browser.close(); } catch {}
-    } else if (promise) {
-      // A custom launcher may ignore cancellation. Close a late result without
-      // making the already aborted extraction wait for an unresolved launcher.
-      promise.then(late => late.close()).catch(() => {});
+    this.browserPool.clear();
+    const records = [...this.browserRecords];
+    this.browserRecords.clear();
+    for (const record of records) {
+      if (record.closed) continue;
+      record.closed = true;
+      if (record.browser) {
+        try { await record.browser.close(); } catch {}
+      } else {
+        // A custom launcher may ignore cancellation. Close a late result without
+        // making the already aborted capture wait for an unresolved launcher.
+        record.promise.then(late => late.close()).catch(() => {});
+      }
     }
   }
 }

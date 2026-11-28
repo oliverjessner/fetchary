@@ -5,7 +5,7 @@ const api = require('../src');
 const html = '<p>'+'x'.repeat(180)+'</p>';
 
 test('domain settings prefer exact hosts over wildcards and per-call options over both', async () => {
-  const client=api.createExtractor({mode:'http',allowPrivateNetwork:true,maxResponseBytes:64,
+  const client=api.createExtractor({mode:'http',profileRotation:'off',allowPrivateNetwork:true,maxResponseBytes:64,
     domainOptions:{'*.example.test':{maxResponseBytes:128},'large.example.test':{maxResponseBytes:256}},
     fetch:async()=>new Response(html,{headers:{'content-type':'text/html'}})});
   assert.equal((await client.extractText('https://large.example.test/')).content,'x'.repeat(180));
@@ -17,7 +17,7 @@ test('domain settings prefer exact hosts over wildcards and per-call options ove
 
 test('configure snapshots headers and domain rules and rejects invalid updates atomically', async () => {
   const observed=[];
-  const client=api.createExtractor({mode:'http',allowPrivateNetwork:true,fetch:async(_url,settings)=>{
+  const client=api.createExtractor({mode:'http',profileRotation:'off',allowPrivateNetwork:true,fetch:async(_url,settings)=>{
     observed.push(new Headers(settings.headers).get('x-config'));
     return new Response(html,{headers:{'content-type':'text/html'}});
   }});
@@ -35,7 +35,7 @@ test('cache statistics distinguish hits, shared work, bypasses, failures and cle
   const requestStarted=new Promise(resolve=>{started=resolve;});
   const held=new Promise(resolve=>{release=resolve;});
   let requests=0;
-  const client=api.createExtractor({mode:'http',allowPrivateNetwork:true,fetch:async url=>{
+  const client=api.createExtractor({mode:'http',profileRotation:'off',allowPrivateNetwork:true,fetch:async url=>{
     requests++;
     if(url.endsWith('/failure'))throw new Error('fixture failure');
     if(requests===1){started();await held;}
@@ -61,7 +61,7 @@ test('cache statistics distinguish hits, shared work, bypasses, failures and cle
 });
 
 test('cache statistics report eviction under configured capacities', async () => {
-  const client=api.createExtractor({mode:'http',allowPrivateNetwork:true,maxEntries:1,maxCacheBytes:4096,
+  const client=api.createExtractor({mode:'http',profileRotation:'off',allowPrivateNetwork:true,maxEntries:1,maxCacheBytes:4096,
     fetch:async()=>new Response('<p>Hello</p>',{headers:{'content-type':'text/html'}})});
   await client.extractText('https://cache.example.test/one');await client.extractText('https://cache.example.test/two');
   const stats=client.getCacheStats();
@@ -75,7 +75,7 @@ test('blocked resource types reject malformed configuration before extraction', 
 
 test('browser resource filters prevent image requests and remain isolated in the capture cache', async () => {
   const requests=[];
-  const client=api.createExtractor({mode:'browser',allowPrivateNetwork:true,waitAfterLoad:0,timeout:15000,
+  const client=api.createExtractor({mode:'browser',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0,timeout:15000,
     blockedResourceTypes:['image'],fetch:async target=>{
       requests.push(target);
       return new Response(target.endsWith('/image.svg') ? '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"></svg>' : '<html><body><p>Readable</p><img src="/image.svg"></body></html>',

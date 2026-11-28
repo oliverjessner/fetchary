@@ -9,7 +9,7 @@ const { createCaptureCache } = require('../src/capture/cache');
 const { CaptureManager } = require('../src/capture');
 const actualApi = require('../src');
 const api = { ...actualApi };
-for (const name of Object.keys(api)) if (name.startsWith('extract') || name === 'createExtractor') api[name] = (url, options, ...rest) => name === 'createExtractor' ? actualApi[name]({ allowPrivateNetwork: true, ...url }) : name === 'extractSelector' && typeof options === 'string' ? actualApi[name](url, options, { allowPrivateNetwork: true, ...rest[0] }) : actualApi[name](url, { allowPrivateNetwork: true, ...options });
+for (const name of Object.keys(api)) if (name.startsWith('extract') || name === 'createExtractor') api[name] = (url, options, ...rest) => name === 'createExtractor' ? actualApi[name]({ profileRotation: 'off', allowPrivateNetwork: true, ...url }) : name === 'extractSelector' && typeof options === 'string' ? actualApi[name](url, options, { profileRotation: 'off', allowPrivateNetwork: true, ...rest[0] }) : actualApi[name](url, { profileRotation: 'off', allowPrivateNetwork: true, ...options });
 
 const url = 'https://example.test/';
 const html = '<main>Hello <span>world</span></main><img src="/photo.png" alt="Photo"><a href="https://github.com/oli">GitHub</a>';
@@ -117,7 +117,7 @@ test('the shared capture layer defaults to 45 seconds and prunes expired entries
   let time = 0;
   const cache = createCaptureCache({ now: () => time, maxEntries: 2 });
   const fixture = httpFixture();
-  const manager = new CaptureManager({ allowPrivateNetwork: true, maxResponseBytes: 10 * 1024 * 1024, fetch: fixture.fetch, timeout: 1000, userAgent: 'test', captureCache: cache });
+  const manager = new CaptureManager({ profileRotation: 'off', allowPrivateNetwork: true, maxResponseBytes: 10 * 1024 * 1024, fetch: fixture.fetch, timeout: 1000, userAgent: 'test', captureCache: cache });
   const source = { url, captureMode: 'http' };
   assert.equal((await manager.capture(source)).cache.ttlMs, 45_000);
   time = 44_999;
@@ -434,7 +434,7 @@ test('URL validation still runs on cache hits and rejects invalid redirect desti
     return checks === 2 ? { ...page, rawFinalUrl: 'file:///secret' } : page;
   };
   const fixture = httpFixture();
-  const manager = new CaptureManager({ allowPrivateNetwork: true, maxResponseBytes: 10 * 1024 * 1024, fetch: fixture.fetch, timeout: 1000, userAgent: 'test', captureCache: cache });
+  const manager = new CaptureManager({ profileRotation: 'off', allowPrivateNetwork: true, maxResponseBytes: 10 * 1024 * 1024, fetch: fixture.fetch, timeout: 1000, userAgent: 'test', captureCache: cache });
   const source = { url, captureMode: 'http' };
   await manager.capture(source);
   await assert.rejects(manager.capture(source), api.FetcharyValidationError);

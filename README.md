@@ -59,6 +59,17 @@ fetchary extract links https://oliverjessner.at/sitemap.xml --list
 
 See the [CLI documentation](docs/CLI.md) for all commands and options.
 
+Fetchary automatically cycles through notebook, desktop, mobile and tablet
+request profiles between extractions. To read a page with a particular device
+configuration, choose one:
+
+```bash
+fetchary extract text https://example.com --profile mobile-1
+```
+
+Use `--profile-rotation off` to restore the previous Fetchary defaults. See
+[request profiles](docs/CLI.md#request-profiles) for browser emulation and custom profiles.
+
 ## Library
 
 Use Fetchary in your own Node.js scripts to extract page content:

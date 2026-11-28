@@ -12,7 +12,7 @@ const { discoverDetectors } = require('../src/trackers');
 const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures/trackers', name + '.html'), 'utf8');
 const url = 'https://example.test/page';
 const raw = html => [{ html, url, document: 'raw' }];
-function options(html, extra = {}) { return { mode: 'http', allowPrivateNetwork: true, fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }), ...extra }; }
+function options(html, extra = {}) { return { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }), ...extra }; }
 const find = (data, provider) => data.trackers.find(tracker => tracker.provider === provider);
 async function cli(flags, settings) {
   let stdout = ''; let stderr = '';
@@ -154,7 +154,7 @@ async function server(t, html) {
 
 test('guarded browser inspects dynamic and original HTML with no resource, pixel, beacon or script downloads', async t => {
   const site = await server(t,fixture('dynamic'));
-  const result = await api.extractTrackerIntelligence(site.target,{mode:'browser',allowPrivateNetwork:true,waitAfterLoad:0,cacheTtlMs:0});
+  const result = await api.extractTrackerIntelligence(site.target,{mode:'browser',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0,cacheTtlMs:0});
   assert.deepEqual(site.requests,['/']); assert.equal(result.captureMode,'browser');
   assert.equal(find(result.data,'google-tag-manager').identifiers[0].value,'GTM-DYNAMIC1');
   assert.equal(find(result.data,'meta-pixel').identifiers[0].value,'123456789012345');
@@ -164,7 +164,7 @@ test('guarded browser inspects dynamic and original HTML with no resource, pixel
 
 test('browser cache policy is isolated from ordinary rendering and the real CLI accepts tracker-intelligence', async t => {
   const site = await server(t,'<script src="/site.js"></script><div data-meta-pixel-id="123456789012345"></div>');
-  const client = api.createExtractor({mode:'browser',allowPrivateNetwork:true,waitAfterLoad:0});
+  const client = api.createExtractor({mode:'browser',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0});
   const first = await client.extractTrackerIntelligence(site.target); const second = await client.extractTrackerIntelligence(site.target);
   assert.equal(first.cache.hit,false); assert.equal(second.cache.hit,true); assert.deepEqual(site.requests,['/']);
   await client.extractHtml(site.target); assert.ok(site.requests.includes('/site.js'));
@@ -218,7 +218,7 @@ test('browser replay handles URL fragments and HTTP redirects without a second n
     response.writeHead(200,{'content-type':'text/html'});response.end('<script>document.body.dataset.metaPixelId="123456789012345"</script><body></body>');
   });
   await new Promise(resolve=>instance.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>instance.close(resolve)));
-  const result = await api.extractTrackerIntelligence(`http://127.0.0.1:${instance.address().port}/start#fragment`,{mode:'browser',allowPrivateNetwork:true,waitAfterLoad:0});
+  const result = await api.extractTrackerIntelligence(`http://127.0.0.1:${instance.address().port}/start#fragment`,{mode:'browser',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0});
   assert.deepEqual(requests,['/start','/final']); assert.match(result.finalUrl,/\/final$/);
 });
 

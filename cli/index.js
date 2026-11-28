@@ -10,6 +10,7 @@ const HELP = `Fetchary ${pkg.version} — Extract what matters.
 
 Usage: fetchary extract <type> <url> [options]
        fetchary analyse <url> [options]
+       fetchary profiles <list|show|create|edit|delete|import|export|reset-rotation>
        fetchary browser install [--json]
        fetchary login <url> [--session <name>]
        fetchary sessions [--json]
@@ -46,6 +47,11 @@ Options:
   --consent reject|accept|off     Cookie consent policy (default: reject)
   --timeout <ms>                 Request timeout (default: 30000)
   --user-agent <text>            Request user agent
+  --profile <id>                 Fixed request profile; disables rotation
+  --profiles <id,id,...>          Ordered request profile pool
+  --profile-rotation <strategy>   round-robin (default), random or off
+  --profile-dir <directory>       Profiles/state directory (~/.fetchary/profiles)
+  --file <path|->                Profile JSON for profiles create/edit
   --wait-after-load <duration>   Browser wait, e.g. 500ms or 5s (default: 5s)
   --max-response-bytes <bytes>   Maximum response/DOM size (default: 47185920)
   --block-resource-type <type>   Block a browser resource type (repeatable)
@@ -85,11 +91,25 @@ Options:
   --help                         Show help
   --version                      Show version
 
+Profiles:
+  profiles list [--json]          List built-in and custom request profiles
+  profiles show <id>              Print one profile as JSON
+  profiles create <id> [--file <path|->]  Create a custom profile
+  profiles edit <id> --file <path|->     Update a custom profile from JSON
+  profiles delete <id>            Delete a custom profile
+  profiles import <path|->        Import a JSON profile collection
+  profiles export                 Export custom profiles as JSON
+  profiles reset-rotation         Reset persistent round-robin counters
+
 Examples:
   fetchary login https://www.linkedin.com --session linkedin
   fetchary extract social-insights https://www.linkedin.com/in/oliverjessner --follower --session linkedin
   fetchary analyse https://oliverjessner.at
   fetchary extract text https://example.com
+  fetchary extract text https://example.com --profile mobile-1
+  fetchary extract text https://example.com --profile-rotation off
+  fetchary profiles list
+  fetchary profiles create my-profile --file profile.json
   fetchary extract text https://golem.de --consent reject
   fetchary extract links https://example.com
   fetchary extract links https://oliverjessner.at/sitemap.xml --list
@@ -123,7 +143,7 @@ Compatibility aliases:
   fetchary profile-picture <url>
 `;
 const flags = new Set(['json','list','binary','all','details','deobfuscate','no-stylesheets','youtube','follower','posts','urls-only','exclude-metadata','duplicates','quiet','verbose','no-color','allow-private-network','insecure','secure','help','version','text','no-history']);
-const values = new Set(['mode','consent','timeout','user-agent','wait-after-load','max-response-bytes','cookies','cookies-from-browser','browser-profile','session','session-dir','selector','product-selector','price-selector','country','language','attribute','format','platform','default-country','domain','filepath']);
+const values = new Set(['mode','consent','timeout','user-agent','profile','profiles','profile-rotation','profile-dir','file','wait-after-load','max-response-bytes','cookies','cookies-from-browser','browser-profile','session','session-dir','selector','product-selector','price-selector','country','language','attribute','format','platform','default-country','domain','filepath']);
 const repeated = new Set(['include-selector','ignore-selector','source','block-resource-type']);
 function invalid(message) { throw new api.FetcharyValidationError(message); }
 
@@ -161,6 +181,7 @@ async function execute(argv, io, state) {
     if (options.help || !args.length) { stdout.write(HELP); return 0; }
     const command = args.shift();
     state.command = command;
+    if (command === 'profiles') { state.profileAction = args[0]; return await require('./profiles').executeProfiles(args, options, io, stdout); }
     if (command === 'browser') {
       for (const key of Object.keys(options)) if (!['json','quiet','verbose','no-color','filepath','no-history'].includes(key)) invalid(`--${key} is not supported for browser install`);
       if (args.length !== 1 || args[0] !== 'install') invalid('use "fetchary browser install"');
@@ -213,6 +234,9 @@ async function execute(argv, io, state) {
     else invalid(`unknown command "${command}"; use "fetchary extract <type> <url>"`);
     state.type = type;
     if (args.length !== 1) invalid('exactly one URL is required');
+    if (options.file !== undefined) invalid('--file is only supported for profiles create/edit');
+    if (options.profile !== undefined && options.profiles !== undefined) invalid('--profile conflicts with --profiles; select a fixed profile or an ordered pool');
+    if (options.profile !== undefined && options['profile-rotation'] !== undefined && options['profile-rotation'] !== 'off') invalid('--profile disables rotation; remove --profile-rotation or use off');
     for (const [key, allowed] of Object.entries({ binary:['favicon'], details:['emails','telephone'], deobfuscate:['emails'], 'no-stylesheets':['images'], country:['price'], language:['price'], domain:[], 'product-selector':['price'], 'price-selector':['price'], selector:['selector'], all:['selector','favicon'], attribute:['selector'], format:['selector'], platform:['social-links'], 'default-country':['telephone','analyse'], youtube:['social-links'], follower:['social-insights'], posts:['social-insights'], 'exclude-metadata':['images'], source:['images'], duplicates:['images'], 'include-selector':['text','html','emails','telephone','links','documents','videos'], 'ignore-selector':['text','html','emails','telephone','links','documents','videos'], text:['text','html'] })) {
       if (Object.hasOwn(options, key) && !allowed.includes(type)) invalid(`--${key} is not supported for ${type}`);
     }
@@ -231,6 +255,15 @@ async function execute(argv, io, state) {
     if (options['exclude-metadata']) settings.includeMetadata = false;
     if (options['no-stylesheets']) settings.includeStylesheets = false;
     if (options.duplicates) settings.unique = false;
+    if (options.profile !== undefined) settings.profile = options.profile;
+    if (options.profiles !== undefined) {
+      settings.profiles = options.profiles.split(',').map(id => id.trim());
+      if (settings.profiles.some(id => !id)) invalid('--profiles requires a comma-separated list of non-empty profile IDs');
+    }
+    if (options['profile-rotation'] !== undefined) settings.profileRotation = options['profile-rotation'];
+    if (options['profile-dir'] !== undefined) settings.profileDir = options['profile-dir'];
+    const { createProfileManager, profileManagerOption } = require('../src/profiles');
+    settings[profileManagerOption] ||= createProfileManager({ persistent: true, profileDir: options['profile-dir'] ?? io.profileDir });
     const captureOptions = list ? listCaptureOptions(settings) : settings;
     if (options.verbose && !options.quiet) stderr.write(`${type === 'analyse' ? 'Analysing website' : `Extracting ${type}`} (${settings.mode || 'auto'})\n`);
     const result = type === 'analyse' ? await api.analyse(args[0], captureOptions) : await api.extract(args[0], captureOptions);

@@ -17,6 +17,7 @@ function cloneCapture(page) {
   return { ...page, rawBody: Buffer.from(page.rawBody), dismissedOverlays: [...page.dismissedOverlays],
     ...(page.diagnostics ? { diagnostics: structuredClone(page.diagnostics) } : {}),
     ...(page.priceVisibility ? { priceVisibility: structuredClone(page.priceVisibility) } : {}),
+    ...(page.profile ? { profile: structuredClone(page.profile) } : {}),
     ...(page.consent ? { consent: { ...page.consent } } : {}) };
 }
 

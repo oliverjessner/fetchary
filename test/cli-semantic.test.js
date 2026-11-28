@@ -13,7 +13,7 @@ const page='https://example.test/';
 const profile='https://github.com/example';
 const svg='<svg width="128" height="128"></svg>';
 function settings() {
-  return { allowPrivateNetwork:true, mode:'http', fetch:async url=>new Response(url.endsWith('.svg')?svg:url===profile?'<div class="h-card"><img class="avatar-user" src="/avatar.svg"></div><a href="/example?tab=followers">42 followers</a>':'<h1>Title</h1><p>Body</p><img src="/image.png"><link rel="icon" href="/icon.svg"><a href="https://youtube.com/@example">YouTube</a>',{headers:{'content-type':url.endsWith('.svg')?'image/svg+xml':url.endsWith('favicon.ico')?'text/plain':'text/html'}}) };
+  return { profileRotation:'off',allowPrivateNetwork:true, mode:'http', fetch:async url=>new Response(url.endsWith('.svg')?svg:url===profile?'<div class="h-card"><img class="avatar-user" src="/avatar.svg"></div><a href="/example?tab=followers">42 followers</a>':'<h1>Title</h1><p>Body</p><img src="/image.png"><link rel="icon" href="/icon.svg"><a href="https://youtube.com/@example">YouTube</a>',{headers:{'content-type':url.endsWith('.svg')?'image/svg+xml':url.endsWith('favicon.ico')?'text/plain':'text/html'}}) };
 }
 async function run(args,options=settings()) {
   let stdout='';let stderr='';

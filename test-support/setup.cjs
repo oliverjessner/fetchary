@@ -7,5 +7,6 @@ if (!process.env.FETCHARY_TEST_HISTORY_ROOT) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fetchary-test-history-'));
   process.env.FETCHARY_TEST_HISTORY_ROOT = directory;
   process.env.FETCHARY_HISTORY_FILE = path.join(directory, 'history.json');
+  process.env.FETCHARY_PROFILES_DIR = path.join(directory, 'profiles');
   process.once('exit', () => fs.rmSync(directory, { recursive: true, force: true }));
 }

@@ -14,7 +14,7 @@ const svg = '<svg width="64" height="64"></svg>';
 const types = ['favicon','links','social-links','emails','telephone','images','documents','structured-data','metadata','tracker-intelligence','price'];
 function fixture(body = html, extra = {}) {
   const requests = [];
-  const options = { mode:'http', allowPrivateNetwork:true, fetch:async (target, init) => {
+  const options = { mode:'http', profileRotation:'off',allowPrivateNetwork:true, fetch:async (target, init) => {
     requests.push({url:target,init});
     if (target === url) return new Response(body,{headers:{'content-type':'text/html'}});
     if (target === 'https://example.test/icon.svg') return new Response(svg,{headers:{'content-type':'image/svg+xml'}});
@@ -82,13 +82,13 @@ test('missing favicon is a section failure and preserves the other ten extractio
 });
 
 test('primary capture errors fail once and retain the existing CLI HTTP exit code', async () => {
-  let requests=0;const options={mode:'http',allowPrivateNetwork:true,fetch:async()=>{requests++;return new Response('Unavailable',{status:503});}};
+  let requests=0;const options={mode:'http',profileRotation:'off',allowPrivateNetwork:true,fetch:async()=>{requests++;return new Response('Unavailable',{status:503});}};
   await assert.rejects(api.analyse(url,options),error=>error instanceof api.FetcharyFetchError && error.status===503);assert.equal(requests,1);
   const output=await cli(['analyse',url,'--json'],options);assert.equal(output.code,3);assert.equal(output.stdout,'');assert.equal(JSON.parse(output.stderr).error,'FetcharyFetchError');assert.equal(requests,2);
 });
 
 test('analysis validates common options, country, binary and target safety before any fetch', async () => {
-  let requests=0;const options={fetch:async()=>{requests++;throw new Error('must not fetch');},allowPrivateNetwork:true};
+  let requests=0;const options={fetch:async()=>{requests++;throw new Error('must not fetch');},profileRotation:'off',allowPrivateNetwork:true};
   for(const invalid of [{includeSelectors:['h1']},{platform:'youtube'},{mode:'invalid'},{timeout:0},{defaultCountry:'XX'},{binary:true},{method:'POST'},{cacheTtlMs:-1},{signal:{}}]) await assert.rejects(api.analyse(url,{...options,...invalid}),api.FetcharyValidationError);
   await assert.rejects(api.analyse('http://127.0.0.1',{fetch:options.fetch}),api.FetcharyValidationError);assert.equal(requests,0);
   for(const flag of ['--binary','--follower','--posts','--selector','--platform','--include-selector','--source']) {
@@ -100,14 +100,14 @@ test('analysis validates common options, country, binary and target safety befor
 
 test('analysis cancellation aborts the shared request and never becomes a partial success', async () => {
   let requests=0;const controller=new AbortController();
-  const options={mode:'http',allowPrivateNetwork:true,signal:controller.signal,fetch:async()=>{requests++;controller.abort(new Error('cancelled'));return new Response(html);}};
+  const options={mode:'http',profileRotation:'off',allowPrivateNetwork:true,signal:controller.signal,fetch:async()=>{requests++;controller.abort(new Error('cancelled'));return new Response(html);}};
   await assert.rejects(api.analyse(url,options),api.FetcharyFetchError);assert.equal(requests,1);
   await assert.rejects(api.analyse(url,options),api.FetcharyFetchError);assert.equal(requests,1);
 });
 
 test('analysis respects response bounds, timeouts and scoped headers', async () => {
   const site=fixture();await assert.rejects(api.analyse(url,{...site.options,maxResponseBytes:20}),api.FetcharyFetchError);assert.equal(site.count(),1);
-  await assert.rejects(api.analyse(url,{mode:'http',allowPrivateNetwork:true,timeout:10,fetch:async()=>new Promise(()=>{})}),api.FetcharyFetchError);
+  await assert.rejects(api.analyse(url,{mode:'http',profileRotation:'off',allowPrivateNetwork:true,timeout:10,fetch:async()=>new Promise(()=>{})}),api.FetcharyFetchError);
   const headers=fixture(html,{headers:{'X-Test':'value'},userAgent:'analysis-test'});await api.analyse(url,headers.options);
   assert.equal(headers.requests[0].init.headers['x-test'],'value');assert.equal(headers.requests[0].init.headers['user-agent'],'analysis-test');
 });
@@ -148,7 +148,7 @@ test('browser analysis shares a single passive rendering and captures dynamicall
     document.body.insertAdjacentHTML('beforeend','<a href="/dynamic.pdf">Dynamic guide</a>');
   </script></body>`));
   const puppeteer=require('../test-support/browser.cjs');let launches=0;let closes=0;
-  const report=await api.analyse(site.url,{mode:'browser',allowPrivateNetwork:true,waitAfterLoad:0,cacheTtlMs:0,launchBrowser:async options=>{
+  const report=await api.analyse(site.url,{mode:'browser',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0,cacheTtlMs:0,launchBrowser:async options=>{
     launches++;const browser=await puppeteer.launch(options);const close=browser.close.bind(browser);browser.close=async()=>{closes++;await close();};return browser;
   }});
   assert.equal(launches,1);assert.equal(closes,1);assert.equal(site.requests.filter(target=>target==='/page').length,1);
@@ -162,7 +162,7 @@ test('browser analysis shares a single passive rendering and captures dynamicall
 test('auto fallbacks share one browser and preserve HTTP-only provenance for already complete sections', async t => {
   const body='<html><head><link rel="icon" href="/icon.svg"><title>Static title</title></head><body><script>document.body.insertAdjacentHTML("beforeend",\'<a href="/guide.pdf">Guide</a><a href="https://github.com/example">GitHub</a><p>hello@example.test +43 664 1234567</p><img src="/photo.png">\');</script></body></html>';
   const site=await localSite(t,body);const puppeteer=require('../test-support/browser.cjs');let launches=0;
-  const result=await api.analyse(site.url,{mode:'auto',allowPrivateNetwork:true,waitAfterLoad:0,signal:new AbortController().signal,launchBrowser:async options=>{launches++;return puppeteer.launch(options);}});
+  const result=await api.analyse(site.url,{mode:'auto',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0,signal:new AbortController().signal,launchBrowser:async options=>{launches++;return puppeteer.launch(options);}});
   assert.equal(launches,1);assert.equal(site.requests.filter(target=>target==='/page').length,1);
   assert.equal(result.captureMode,'browser');assert.equal(result.results.metadata.captureMode,'http');assert.equal(result.results.documents.captureMode,'browser');
   assert.deepEqual(result.results.emails.data,['hello@example.test']);assert.equal(result.results.documents.data.length,1);

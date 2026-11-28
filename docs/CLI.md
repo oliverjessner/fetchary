@@ -12,6 +12,14 @@ fetchary --help
 fetchary browser install [--json]
 fetchary extract <type> <url> [options]
 fetchary analyse <url> [options]
+fetchary profiles list [--json]
+fetchary profiles show <id>
+fetchary profiles create <id> [--file <profile.json|->]
+fetchary profiles edit <id> --file <profile.json|->
+fetchary profiles delete <id> [--json]
+fetchary profiles import <profiles.json|-> [--json]
+fetchary profiles export
+fetchary profiles reset-rotation [--json]
 fetchary login <url> [--session <name>] [options]
 fetchary sessions [--json] [--session-dir <directory>]
 fetchary logout <name> [--session-dir <directory>]
@@ -90,6 +98,170 @@ installation machine. For deployment, include the complete installed Fetchary
 package, including `.fetchary-browsers`, and use the same operating system and
 architecture. Linux hosts still need Chrome's system libraries; the installer
 does not install operating-system packages.
+
+## Request profiles
+
+**Round-robin rotation is enabled by default.** Each independent extraction or
+`analyse` operation reserves the next profile. A profile stays fixed throughout
+HTTP capture, browser fallback, redirects, subresources and all eleven analysis
+sections. Rotation never reacts to access restrictions, CAPTCHA, HTTP 401/403/429
+or rate limits; it does not retry a blocked page with another profile.
+
+```bash
+fetchary extract text https://example.com
+fetchary extract text https://example.com --profile-rotation round-robin
+fetchary extract text https://example.com --profile-rotation random
+fetchary extract text https://example.com --profile mobile-1
+fetchary extract text https://example.com --profiles notebook-1,desktop-2,mobile-3
+fetchary analyse https://example.com --profiles mobile-1,mobile-2,mobile-3 --profile-rotation random
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--profile <id>` | Select one built-in or stored custom profile and implicitly disable rotation. |
+| `--profiles <id,id,...>` | Set a non-empty ordered pool; defaults to all profiles in the table below. |
+| `--profile-rotation round-robin` | Reserve sequentially and wrap after the last entry; default. |
+| `--profile-rotation random` | Select independently using Node.js randomness. |
+| `--profile-rotation off` | Use a fixed profile, the first explicit pool entry, or `fetchary-native` when neither is supplied. |
+| `--profile-dir <directory>` | Override the custom-profile and persistent rotation directory. |
+
+`--profile` conflicts with `--profiles` and with an explicitly active rotation
+strategy. Unknown IDs, empty pools and unsupported strategies fail before any
+network request. `--browser-profile` continues to select a Chrome cookie-import
+directory and has no relationship to request profiles.
+
+Restore the previous Fetchary behavior with:
+
+```bash
+fetchary extract text https://example.com --profile-rotation off
+```
+
+### Built-in profiles
+
+The default pool uses exactly this order. Built-in profiles cannot be edited,
+deleted or overwritten by imports.
+
+| ID | Viewport | Scale | Mobile | Touch |
+| --- | --- | --- | --- | --- |
+| `notebook-1` | 1280 × 800 | 1 | false | false |
+| `notebook-2` | 1440 × 900 | 2 | false | false |
+| `notebook-3` | 1536 × 864 | 1.25 | false | false |
+| `desktop-1` | 1920 × 1080 | 1 | false | false |
+| `desktop-2` | 2560 × 1440 | 1 | false | false |
+| `desktop-3` | 3840 × 2160 | 2 | false | false |
+| `mobile-1` | 390 × 844 | 3 | true | true |
+| `mobile-2` | 360 × 800 | 3 | true | true |
+| `mobile-3` | 412 × 915 | 2.625 | true | true |
+| `tablet-1` | 768 × 1024 | 2 | true | true |
+| `tablet-2` | 820 × 1180 | 2 | true | true |
+| `tablet-3` | 1024 × 1366 | 2 | true | true |
+| `fetchary-native` | Previous defaults | Previous defaults | Previous defaults | Previous defaults |
+
+Device profiles use `en-US,en;q=0.9`, locale `en-US`, timezone `UTC`, a light color
+scheme and `no-preference` reduced motion;
+`fetchary profiles show <id>` prints their complete configuration. Requests stay
+identifiable as Fetchary. `fetchary-native` retains the earlier `fetchary/2.0`
+User-Agent and leaves browser defaults unchanged.
+
+### Custom profiles and local state
+
+```bash
+fetchary profiles list
+fetchary profiles show notebook-1
+fetchary profiles create my-profile
+fetchary profiles edit my-profile --file profile.json
+fetchary profiles create another-profile --file profile.json
+fetchary profiles delete my-profile
+fetchary profiles export > profiles.json
+fetchary profiles import profiles.json
+fetchary profiles reset-rotation
+```
+
+`list` prints ID, built-in/custom status and name; `--json` returns full profiles.
+`show` always prints one JSON profile. `create` accepts an optional JSON object;
+without a file it creates a minimal profile using native request settings.
+`edit` merges the supplied JSON properties into an existing custom profile.
+`--file -` reads JSON from stdin. If the file includes `id`, it must match the
+command ID. For example, save this as `profile.json` without an ID to use it
+with either create or edit:
+
+```json
+{
+  "name": "Vienna desktop",
+  "locale": "de-AT",
+  "timezone": "Europe/Vienna",
+  "headers": { "Accept-Language": "de-AT,de;q=0.9" },
+  "viewport": { "width": 1920, "height": 1080 },
+  "deviceScaleFactor": 1,
+  "isMobile": false,
+  "hasTouch": false,
+  "colorScheme": "dark"
+}
+```
+
+Profiles accept `id`, `name`, `description`, `category`, `userAgent`, `headers`,
+`acceptLanguage`, `locale`, `timezone`, `viewport`, `deviceScaleFactor`,
+`isMobile`, `hasTouch`, `colorScheme` and `reducedMotion`. See the
+[library profile reference](LIBRARY.md#request-profiles) for types and validation.
+Profiles cannot contain cookies, authentication headers, API keys or credentials;
+continue to use Fetchary's existing cookie/session options.
+IDs contain 1–64 lowercase letters, digits, underscores or hyphens and start
+with a letter or digit. Names are limited to 120 characters, descriptions to
+1000, pools and stored custom profiles to 256 entries, and headers to 64 entries
+with values of at most 4096 characters. Duplicate pool IDs are rejected.
+
+`export` always produces `{ "version": 1, "profiles": [...] }` containing custom
+profiles only. `import` accepts that format or a JSON profile array, validates
+the whole collection and rejects duplicate/existing IDs rather than overwriting
+profiles. Its path can be `-` for stdin. Input files are limited to 1 MiB.
+`create`, `edit`, `delete`, `import` and `reset-rotation` support `--json`.
+All profile commands support `--profile-dir`, `--quiet`, `--verbose`,
+`--filepath`, `--no-history` and `--no-color`.
+
+Custom data and `rotation-state.json` live under `~/.fetchary/profiles/`.
+`--profile-dir` takes precedence over `FETCHARY_PROFILES_DIR`, then this default.
+Round-robin reservations use a local lock and atomic file replacement, so
+independent CLI processes advance safely. Each ordered pool has separate bounded
+state, retaining at most 128 recently used pools; missing or corrupt rotation
+state starts a fresh cycle. No cookies or
+credentials enter the state file. `reset-rotation` clears all CLI pool counters;
+the next reservation starts at its pool's first entry. Rotation reservations are
+consumed even if a later network capture fails.
+
+Abandoned locks from an exited process are recovered automatically. If a process
+exits during that recovery itself, Fetchary reports the recovery-guard path;
+remove that guard only after confirming no profile command is running.
+
+### Precedence, sessions and emulation limits
+
+Explicit caller headers override profile headers case-insensitively. An explicit
+`--user-agent` overrides the profile User-Agent. Header origin restrictions still
+apply on redirects and auxiliary requests. Profile defaults never forward
+credentials to another origin.
+
+Saved sessions, cookie files, Chrome cookie imports and explicit authentication
+credentials automatically use `fetchary-native` with rotation off. An explicit
+fixed `--profile` is allowed. Explicit pools or active rotation strategies are
+rejected for authenticated extraction, including a pool combined with `off`.
+Request profiles are independent from saved login sessions and Chrome profiles.
+
+HTTP mode applies only the User-Agent and supported HTTP headers; it cannot
+emulate a physical viewport, touch input, scale, timezone or media preferences
+and never starts Chromium. Browser mode applies supported Puppeteer settings
+before navigation, in an isolated browser context. Emulation keeps the underlying
+Chromium engine and Node.js network transport. It does not turn Chromium into
+Safari/Firefox or change TLS/network fingerprints.
+
+JSON extraction results and analysis diagnostics contain the selected `profile`,
+including configured viewport and `applied`/`ignored` property names. HTTP results
+mark configured browser-only properties as ignored; no header values, cookies or
+credentials are included. Profile metadata survives cache hits. Text/list output
+retains its existing format. Cache reuse requires the same effective profile
+configuration and headers, so consecutive default-rotation calls normally use
+different cache entries.
+For avatar JSON, the social account ID remains in `data.profile` and is also
+available as `socialProfile`; top-level `profile` now holds request-profile
+metadata. Plain avatar URL output is unchanged.
 
 ## Save command output
 

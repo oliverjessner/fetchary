@@ -18,7 +18,7 @@ async function main() {
     const text = await extractText(url);
     const images = await extractImages(url);
     const socials = await extractSocialLinks(url);
-    // Compatible calls within 45 seconds reuse the same captured webpage.
+    // Captures can be reused when the effective profile and other settings match.
     console.log(text.data, images.data, socials.data);
 
     const icon = await extract(url, { type: 'favicon' });
@@ -84,6 +84,226 @@ browser binary; installation prepares the browser for the target platform. A
 custom cache directory must be deployed separately and configured at runtime.
 Linux hosts also need Chrome's system libraries; Fetchary does not install
 operating-system packages.
+
+## Request profiles
+
+**All extraction methods rotate request profiles round-robin by default.** The
+default pool contains all thirteen immutable profiles in this order:
+`notebook-1`, `notebook-2`, `notebook-3`, `desktop-1`, `desktop-2`, `desktop-3`,
+`mobile-1`, `mobile-2`, `mobile-3`, `tablet-1`, `tablet-2`, `tablet-3`,
+`fetchary-native`. The [CLI profile table](CLI.md#built-in-profiles) lists the
+exact viewport, scale, mobile and touch settings.
+
+```js
+const { createExtractor } = require('fetchary');
+
+const client = createExtractor({
+    mode: 'auto',
+    profileRotation: 'round-robin',
+    profiles: ['notebook-1', 'desktop-1', 'mobile-1'],
+});
+
+async function main() {
+    const first = await client.extractText('https://example.com');
+    const second = await client.extractText('https://example.com');
+    console.log(first.profile.id, second.profile.id); // notebook-1 desktop-1
+
+    const mobile = await client.extractText('https://example.com', { profile: 'mobile-2' });
+    console.log(mobile.profile);
+}
+main().catch(console.error);
+```
+
+Each `createExtractor()` owns its rotation manager. Independent instances do not
+advance each other's counters. Standalone functions share a process-local
+manager. Library extraction does not read or write the CLI's persistent rotation
+state. Rotation selection is concurrency-safe: one independent operation
+reserves one selection before network work. Calls started together use successive
+reservations; their completion order can differ.
+
+`profileRotation` accepts exactly `round-robin`, `random` or `off`. `random` uses
+Node.js native randomness for an independent pool selection per operation. `off`
+selects the fixed profile, the first explicit pool entry, or `fetchary-native`
+when neither is supplied. To restore Fetchary's previous defaults:
+
+```js
+const client = createExtractor({ profileRotation: 'off' });
+```
+
+`profile` accepts a built-in ID, stored custom ID or inline object. It implicitly
+disables rotation. Combining a fixed profile with an explicitly provided pool or
+an active strategy at the same configuration level is a validation error. A
+per-call fixed profile replaces an inherited rotation configuration. `profiles`
+is a non-empty ordered array of profile IDs. Unknown IDs and
+invalid configurations fail before network operations. `profileDir` selects the
+custom-profile lookup directory, defaulting to `~/.fetchary/profiles/` (or
+`FETCHARY_PROFILES_DIR` when configured).
+
+Profile options work with `configure()` and `domainOptions`; per-call selection
+overrides domain settings, which override client defaults. Configuration objects,
+inline profiles, header objects and pools are copied rather than mutated.
+
+### Inline profiles and supported properties
+
+```js
+const { createExtractor } = require('fetchary');
+
+const client = createExtractor({
+    profile: {
+        id: 'custom-desktop',
+        locale: 'de-AT',
+        timezone: 'Europe/Vienna',
+        headers: { 'Accept-Language': 'de-AT,de;q=0.9' },
+        viewport: { width: 1920, height: 1080 },
+        deviceScaleFactor: 1,
+        isMobile: false,
+        hasTouch: false,
+        colorScheme: 'dark',
+    },
+});
+
+client.extractText('https://example.com').then(result => console.log(result.data));
+```
+
+```ts
+type BuiltInProfileId =
+    | 'notebook-1' | 'notebook-2' | 'notebook-3'
+    | 'desktop-1' | 'desktop-2' | 'desktop-3'
+    | 'mobile-1' | 'mobile-2' | 'mobile-3'
+    | 'tablet-1' | 'tablet-2' | 'tablet-3' | 'fetchary-native';
+type ProfileCategory = 'notebook' | 'desktop' | 'mobile' | 'tablet' | 'native' | 'custom';
+type ProfileRotationStrategy = 'round-robin' | 'random' | 'off';
+type ProfileViewport = { width: number; height: number };
+type RequestProfile = {
+    id: string;
+    name?: string;
+    description?: string;
+    category?: ProfileCategory;
+    userAgent?: string;
+    headers?: Record<string, string>;
+    acceptLanguage?: string;
+    locale?: string;
+    timezone?: string;
+    viewport?: ProfileViewport;
+    deviceScaleFactor?: number;
+    isMobile?: boolean;
+    hasTouch?: boolean;
+    colorScheme?: 'light' | 'dark' | 'no-preference';
+    reducedMotion?: 'reduce' | 'no-preference';
+    readonly builtIn?: boolean;
+};
+type ProfileOptions = {
+    profile?: string | RequestProfile;
+    profiles?: string[];
+    profileRotation?: ProfileRotationStrategy;
+    profileDir?: string;
+};
+```
+
+`id` is required. Custom profiles default `name` to their ID and `category` to
+`custom`; omitted request/browser properties retain native defaults. IDs are
+validated safe names, never paths. `viewport` must provide both integer dimensions
+from 1 to 16384, scale must be between 0.1 and 10, locale/timezone must be recognized
+and media values must belong to the listed enums. Headers use valid HTTP names
+and values, with no line breaks, reserved transport headers, cookies or sensitive
+authentication fields. Unknown properties, malformed objects and prototype
+pollution keys are rejected. Profiles cannot contain login data or session cookies.
+
+Explicit extraction headers override profile headers case-insensitively. An
+explicit extraction `userAgent` overrides the profile User-Agent. Existing
+header-origin restrictions continue to apply to redirects, stylesheets,
+manifests, images and intercepted browser requests. Headers provided per call
+replace the client's caller-header defaults before profile defaults are merged.
+
+HTTP mode applies supported HTTP properties only. A viewport is configuration
+metadata in HTTP results and cannot change physical rendering, scale, touch,
+timezone or media preferences. HTTP extraction never launches Chromium. Browser
+mode uses supported Puppeteer APIs before navigation, in isolated browser
+contexts; independent captures do not share cookies, localStorage or
+sessionStorage. Browser processes can be reused only with compatible browser-wide
+settings. Browser emulation retains Chromium and Fetchary's Node.js transport;
+it does not emulate Safari/Firefox, TLS fingerprints or unsupported client hints.
+Built-in device profiles use `en-US,en;q=0.9`, locale `en-US`, timezone `UTC`,
+`colorScheme: 'light'` and `reducedMotion: 'no-preference'`, and identify
+Fetchary in their Chromium User-Agent. `fetchary-native` preserves the earlier
+`fetchary/2.0` User-Agent and unchanged browser defaults.
+
+### Profile management
+
+The public asynchronous management functions share a validated file store with
+the CLI. They operate only when explicitly called; creating an extractor does
+not create this directory. Each accepts optional
+`{ profileDir?: string, signal?: AbortSignal }` storage settings.
+
+| Function | Result and behavior |
+| --- | --- |
+| `listProfiles(options?)` | All built-in and stored custom profiles, each with `builtIn`. |
+| `getProfile(id, options?)` | One profile; unknown IDs throw a validation error. |
+| `createProfile(profile, options?)` | Validate and save a new custom profile; existing IDs are rejected. |
+| `updateProfile(id, changes, options?)` | Merge and validate a custom profile; return the updated profile. |
+| `deleteProfile(id, options?)` | Remove the selected custom profile and return `{ id, removed }`. |
+| `importProfiles(data, options?)` | Validate an array or export object, then import new custom profiles; return the imported array. |
+| `exportProfiles(options?)` | Return `{ version: 1, profiles: [...] }` containing custom profiles only. |
+
+```js
+const { createProfile, updateProfile, exportProfiles, listProfiles } = require('fetchary');
+
+async function main() {
+    await createProfile({ id: 'my-desktop', viewport: { width: 1440, height: 900 } });
+    await updateProfile('my-desktop', { colorScheme: 'dark' });
+    console.log((await listProfiles()).map(profile => [profile.id, profile.builtIn]));
+    console.log(JSON.stringify(await exportProfiles(), null, 2));
+}
+main().catch(console.error);
+```
+
+Built-ins are deeply immutable and cannot be edited, deleted or overwritten by
+imports. Stored/imported data receives the same validation as inline profiles.
+File writes are atomic and management operations serialize concurrent updates.
+The store is bounded and does not accept arbitrary file paths as profile IDs.
+Changing a profile's effective configuration changes its capture-cache identity;
+old entries cannot be reused under the updated configuration.
+
+### Operation consistency, authentication and metadata
+
+Resolve one profile per extraction, including `analyse()`. HTTP-to-browser
+fallback, redirects, secondary extraction requests, browser subresources and
+all eleven analysis sections retain that selection. There is no rotation in
+response to 401/403/429, CAPTCHA, access restrictions or rate limits; existing
+error/Retry-After behavior remains in force.
+
+Authenticated operations (`session`, `cookieFile`, `cookiesFromBrowser`, or
+explicit request credentials) automatically disable rotation and use
+`fetchary-native`. An explicit fixed request profile is allowed. Explicit pools
+and active strategies are rejected with authentication, even when the pool is
+combined with `off`. Request profiles do not replace login/session profiles.
+Existing origin isolation and authenticated cache restrictions still apply.
+
+Every result includes the actual selected profile:
+
+```ts
+type ProfileMetadata = {
+    id: string;
+    name: string;
+    category: ProfileCategory;
+    rotation: ProfileRotationStrategy;
+    builtIn: boolean;
+    viewport?: ProfileViewport;
+    applied: { http: string[]; browser: string[] };
+    ignored: string[];
+};
+```
+
+`viewport` describes the configured profile. `applied` lists property names used
+by the capture; HTTP results leave browser settings in `ignored` instead of
+claiming that they were applied. The same metadata appears in
+`analysis.diagnostics.profile` and survives cache hits. Header values, credentials
+and cookies are omitted. Text/list CLI output stays compatible.
+
+Avatar results previously used top-level `profile` for a social account ID.
+That field now contains request-profile metadata consistently with other results.
+Read the social account ID from `result.data.profile` or the new
+`result.socialProfile` alias; `data.profile` keeps its original meaning and type.
 
 ## Configure a library client
 
@@ -890,6 +1110,7 @@ type VideoLink = {
     originalAttribute: string; // e.g. src, href, contentUrl, or textContent
     extension: string | null;
     contentType: string | null;
+    profile: ProfileMetadata;
     platform: Platform | null;
     postUrl?: string; // Original public Telegram post for a matching media widget.
 };
@@ -1172,7 +1393,7 @@ data: {
 Compatibility fields remain: text/HTML have `content` and `format`; selectors
 also have joined `content` and `format`; image lists have `images`; social links
 have `links`; email results have `emails`; telephone results have `numbers`;
-favicon/avatar have `image`; avatars also have `platform`, `profile`,
+favicon/avatar have `image`; avatars also have `platform`, `socialProfile`,
 and `vendor`; insights have `vendor` and `followers` (falling back to available
 channel subscribers). Link results also have `links`; document results have `documents`.
 Metadata results have `metadata`; structured-data results have `structuredData`.
@@ -1411,7 +1632,7 @@ async function main() {
     await extractText(url, { cacheTtlMs: 0 });
     clearCache();
 
-    const extractor = createExtractor({ cacheTtlMs: 120_000, maxEntries: 50 });
+    const extractor = createExtractor({ cacheTtlMs: 120_000, maxEntries: 50, profileRotation: 'off' });
     await extractor.extractText(url);
     await extractor.extractImages(url);
     console.log(extractor.getCacheStats());
@@ -1471,6 +1692,14 @@ implementation identity, DNS implementation identity, private-network policy,
 TLS certificate-verification policy, consent policy, browser resource filters and browser wait settings. HTTP and browser
 snapshots are separate. Extraction selectors and formats do not change a page
 snapshot's key.
+
+The key also includes a deterministic representation of all effective profile
+properties and effective headers. Profiles are resolved before cache lookup;
+different viewport, locale, media or header settings cannot share a capture,
+even if their IDs match. Updating stored custom profiles changes the key.
+Default round-robin calls normally select different profiles and therefore do
+not share captures; use a fixed profile or `profileRotation: 'off'` when you want
+repeated compatible calls to reuse one capture.
 
 Cookie-file and browser-cookie requests bypass all capture caches, including isolated clients.
 Authorization, Cookie, and Proxy-Authorization headers bypass the shared global

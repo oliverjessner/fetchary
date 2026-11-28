@@ -6,7 +6,7 @@ const url='https://example.test/page';
 const svg=size=>`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><path d="M0 0h${size}v${size}H0z"/></svg>`;
 function fixture(entries,extra={}){
   const requests=[];
-  return {requests,options:{mode:'http',allowPrivateNetwork:true,fetch:async target=>{
+  return {requests,options:{profileRotation:'off',mode:'http',allowPrivateNetwork:true,fetch:async target=>{
     requests.push(target);const entry=entries[target];
     if(!entry)return new Response('',{status:404});
     const [body,type='text/html']=Array.isArray(entry)?entry:[entry];

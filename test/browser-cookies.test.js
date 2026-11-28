@@ -170,7 +170,7 @@ test('browser-cookie loading handles unsupported platforms and cancellation with
 
 test('public browser-cookie captures re-read the profile, bypass caches and preserve anonymous cache entries', macOnly, async t => {
   const profile = fixture(t); let requests = 0;
-  const client = api.createExtractor({mode:'http', lookup, fetch:async (url, options) => {
+  const client = api.createExtractor({profileRotation:'off',mode:'http', lookup, fetch:async (url, options) => {
     requests++; return new Response(`<p>${options.headers.cookie ? 'Signed in' : 'Anonymous'}</p>`, {headers:{'content-type':'text/html'}});
   }});
   assert.equal((await client.extractText(root)).data, 'Anonymous');

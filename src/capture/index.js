@@ -5,6 +5,7 @@ const { BrowserCapture } = require('./browser');
 const { createCaptureCache, validateCacheTtl } = require('./cache');
 const { validateRemoteUrl } = require('../utils/url');
 const { detectConsentWall, consentMetadata } = require('./consent-wall');
+const { profileCacheKey, profileMetadata } = require('../profiles');
 
 const sharedCaptureCache = createCaptureCache();
 const identities = new WeakMap();
@@ -66,6 +67,7 @@ class CaptureManager {
       identity(this.httpFetch), identity(this.browserIdentity), identity(this.vendorIdentity),
       this.options.maxResponseBytes, Boolean(this.options.allowPrivateNetwork), this.options.insecure !== false, identity(this.options.lookup),
       this.options.consent ?? 'reject',
+      this.options.resolvedProfile ? profileCacheKey(this.options) : null,
       source.captureMode === 'browser' ? [source.waitAfterLoadMs, this.browserUserAgent, Boolean(this.options.passiveTrackerCapture), this.options.blockedResourceTypes || []] : null,
     ]);
     const page = await this.cache.capture(key, ttlMs, async () => {
@@ -80,11 +82,13 @@ class CaptureManager {
     if (page.cache.hit) this.metrics.cacheHits++;
     this.metrics.rawSnapshotBytes = Math.max(this.metrics.rawSnapshotBytes, page.rawBody.length);
     this.metrics.renderedSnapshotBytes = Math.max(this.metrics.renderedSnapshotBytes, Buffer.byteLength(page.renderedHtml || ''));
-    return page;
+    this.lastCaptureMode = page.captureMode;
+    return { ...page, ...(this.options.resolvedProfile ? { profile: profileMetadata(this.options, page.captureMode) } : {}) };
   }
 
   noteFallback(reason) { if (!this.metrics.fallbackReasons.includes(reason)) this.metrics.fallbackReasons.push(reason); }
-  getDiagnostics() { return structuredClone(this.metrics); }
+  getDiagnostics() { return { ...structuredClone(this.metrics),
+    ...(this.options.resolvedProfile ? { profile: profileMetadata(this.options, this.lastCaptureMode || 'http') } : {}) }; }
 
   async _capture(source) {
     const transportUrl = require('../vendors/telegram').captureUrl?.(source.url) || source.url;

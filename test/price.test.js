@@ -10,7 +10,7 @@ const url = 'https://example.test/product';
 const ld = value => `<script type="application/ld+json">${JSON.stringify(value)}</script>`;
 const product = (price = '99.90',extra = {}) => ({ '@context':'https://schema.org','@type':'Product',name:'Example Product',offers:{ '@type':'Offer',price,priceCurrency:'EUR' },...extra });
 const dom = (price = '89,90 €') => `<main><h1>Example Product</h1><span class="current-price">${price}</span></main>`;
-const settings = (html,extra = {}) => ({ mode:'http',allowPrivateNetwork:true,fetch:async () => new Response(html,{ headers:{'content-type':'text/html'} }),...extra });
+const settings = (html,extra = {}) => ({ mode:'http',profileRotation:'off',allowPrivateNetwork:true,fetch:async () => new Response(html,{ headers:{'content-type':'text/html'} }),...extra });
 const data = async (html,options) => (await api.extractPrice(url,settings(html,options))).data;
 
 test('JSON-LD-only, DOM-only and missing prices have explicit resolution states', async () => {
@@ -236,7 +236,7 @@ async function site(t,body) {
 
 test('real Chromium preserves raw/rendered conflicts, exact timestamps and qualified visibility', async t => {
   const html=ld(product())+dom('99,90 €')+'<script>document.querySelector(".current-price").textContent="89,90 €";</script>';
-  const local=await site(t,html);const result=await api.extractPrice(local.url,{mode:'browser',allowPrivateNetwork:true,waitAfterLoad:0,timeout:15000,cacheTtlMs:0});
+  const local=await site(t,html);const result=await api.extractPrice(local.url,{mode:'browser',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0,timeout:15000,cacheTtlMs:0});
   assert.equal(result.data.status,'conflict');assert.equal(result.data.selected,null);assert.equal(result.captureMode,'browser');
   const changed=result.data.candidates.find(candidate=>candidate.amount==='89.90');assert.equal(changed.evidence[0].document,'rendered');assert.equal(changed.evidence[0].visibility,'computed-visible');
   const unchanged=result.data.candidates.find(candidate=>candidate.amount==='99.90');assert.ok(unchanged.evidence.some(entry=>entry.document==='raw'));assert.ok(unchanged.evidence.some(entry=>entry.document==='rendered'));
@@ -245,7 +245,7 @@ test('real Chromium preserves raw/rendered conflicts, exact timestamps and quali
 
 test('auto renders executable missing prices once, but static JSON-LD and identical snapshots stay single source', async t => {
   const local=await site(t,'<html><body><h1>Example Product</h1><script>document.body.insertAdjacentHTML("beforeend",\'<span class="price">89,90 €</span>\')</script></body></html>');
-  const result=await api.extractPrice(local.url,{mode:'auto',allowPrivateNetwork:true,waitAfterLoad:0,timeout:15000,cacheTtlMs:0});
+  const result=await api.extractPrice(local.url,{mode:'auto',profileRotation:'off',allowPrivateNetwork:true,waitAfterLoad:0,timeout:15000,cacheTtlMs:0});
   assert.equal(result.captureMode,'browser');assert.equal(result.data.status,'single_source');assert.equal(result.data.selected.amount,'89.90');
   let launches=0;const options=settings(ld(product()),{mode:'auto',launchBrowser:async()=>{launches++;throw Error();}});
   assert.equal((await api.extractPrice(url,options)).captureMode,'http');assert.equal(launches,0);

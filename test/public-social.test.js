@@ -118,7 +118,8 @@ test('Telegram channel avatars reuse public HTML and the guarded image reader wi
     assert.equal(url, 'https://images.example.test/channel.svg');
     return new Response(image, { headers: { 'content-type': 'image/svg+xml' } });
   } });
-  assert.equal(result.vendor, 'telegram'); assert.equal(result.profile, 'publicnews');
+  assert.equal(result.vendor, 'telegram'); assert.equal(result.socialProfile, 'publicnews');
+  assert.equal(result.data.profile, 'publicnews'); assert.equal(typeof result.profile.id, 'string');
   assert.equal(result.image.width, 32); assert.equal(result.image.height, 32);
   assert.deepEqual(seen, [channel, 'https://images.example.test/channel.svg']);
   const background = html.replace('<img src="https://images.example.test/channel.svg" alt="Public News">', '<i style="background-image:url(https://images.example.test/channel.svg)"></i>');

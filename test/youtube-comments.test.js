@@ -99,7 +99,7 @@ function lazyPage() {
 }
 
 test('real Chromium and CLI load the lazy comment heading within the existing wait budget', async () => {
-  const options = { mode: 'browser', timeout: 15000, waitAfterLoad: 600, cacheTtlMs: 0,
+  const options = { profileRotation: 'off', mode: 'browser', timeout: 15000, waitAfterLoad: 600, cacheTtlMs: 0,
     lookup: async () => [{ address: '93.184.216.34', family: 4 }], fetch: async () => new Response(lazyPage(), { headers: { 'content-type': 'text/html' } }) };
   const result = await api.extractSocialInsights(target, options);
   assert.equal(result.data.metrics.comments, 14); assert.equal(result.data.sources.comments.field, 'ytd-comments-header-renderer.#count');

@@ -10,7 +10,7 @@ const { main } = require('../cli');
 const url = 'https://example.test/maps/sitemap.xml';
 const ns = 'http://www.sitemaps.org/schemas/sitemap/0.9';
 function options(xml, contentType = 'application/xml') {
-  return { mode: 'auto', allowPrivateNetwork: true, fetch: async target => { assert.equal(target, url); return new Response(xml, { headers: { 'content-type': contentType } }); },
+  return { mode: 'auto', profileRotation: 'off', allowPrivateNetwork: true, fetch: async target => { assert.equal(target, url); return new Response(xml, { headers: { 'content-type': contentType } }); },
     launchBrowser: async () => { throw new Error('XML must not render'); } };
 }
 

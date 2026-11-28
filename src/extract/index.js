@@ -17,7 +17,9 @@ const { FetcharyValidationError, FetcharyNotFoundError, FetcharyFetchError, Fetc
 const { httpUrl, documentBase, readResource, selectImage } = require('./images');
 const { imageLinks } = require('./image-links');
 const { stylesheetImages } = require('./stylesheet-images');
-const { domainRules, optionsForDomain } = require('../utils/domain-options');
+const { domainRules, optionsForDomain, mergeOptions } = require('../utils/domain-options');
+const { validateProfileOptions, createProfileManager, sharedProfileManager, profileManagerOption,
+  applyProfileOptions, profileMetadata } = require('../profiles');
 const { socialLinks } = require('./social-links');
 const { insightBuilder } = require('../metrics/insights');
 const contacts = require('./contacts');
@@ -33,6 +35,7 @@ const { consentMetadata } = require('../capture/consent-wall');
 const clientCache = Symbol('captureCache');
 const analysisSession = Symbol('analysisSession');
 const sessionCookies = Symbol('sessionCookies');
+const resolvedRequestProfile = Symbol('resolvedRequestProfile');
 const types = ['text','html','favicon','images','videos','avatar','selector','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'];
 
 function validateOptionsObject(options) {
@@ -41,6 +44,7 @@ function validateOptionsObject(options) {
 
 function extractionOptions(options = {}) {
   validateOptionsObject(options);
+  const profiles = validateProfileOptions(options);
   for (const name of ['method','body','followRedirects','getVendors']) if (Object.hasOwn(options, name)) throw new FetcharyValidationError(`${name} is not an extraction option`);
   const settings = {
     fetch: options.fetch, launchBrowser: options.launchBrowser, headers: options.headers, signal: options.signal, cookieFile: options.cookieFile,
@@ -81,7 +85,22 @@ function extractionOptions(options = {}) {
   try { if (settings.headers !== undefined) settings.headers = Object.fromEntries(new Headers(settings.headers)); } catch (cause) { throw new FetcharyValidationError('invalid request headers', { cause }); }
   try { settings.browserLanguage = Intl.getCanonicalLocales(new Headers(settings.headers).get('accept-language')?.split(',')[0].split(';')[0].trim() || [])[0]; } catch {}
   if ((settings.cookieFile || settings.cookiesFromBrowser || settings.session) && new Headers(settings.headers).has('cookie')) throw new FetcharyValidationError('session cookies cannot be combined with a Cookie header');
-  return settings;
+  return Object.assign(settings, profiles);
+}
+
+async function operationSettings(url, options) {
+  const settings = extractionOptions(options);
+  try {
+    settings.signal?.throwIfAborted();
+    const target = new URL(url);
+    const resolution = options[resolvedRequestProfile] || await (options[profileManagerOption] || sharedProfileManager)
+      .resolve({ ...options, authenticated: Boolean(target.username || target.password) });
+    settings[resolvedRequestProfile] = resolution;
+    return applyProfileOptions(settings, resolution, options);
+  } catch (error) {
+    if (settings.signal?.aborted) throw new FetcharyFetchError('extraction aborted', { url, cause: settings.signal.reason });
+    throw error;
+  }
 }
 
 function loadSessionCookies(settings, url) {
@@ -89,11 +108,18 @@ function loadSessionCookies(settings, url) {
   return settings.cookiesFromBrowser ? loadBrowserCookieJar(settings, url) : loadCookieJar(settings.cookieFile, url, settings.signal);
 }
 
+function scopedHeaders(settings, options) {
+  const explicit = new Headers(options.headers);
+  return Object.keys(settings.headers || {}).filter(name => name !== 'user-agent'
+    && (name !== 'accept-language' || explicit.has(name)));
+}
+
 function pageMetadata(page) {
   return { requestedUrl: page.requestedUrl, finalUrl: page.browserFinalUrl || page.rawFinalUrl, rawFinalUrl: page.rawFinalUrl,
     capturedAt: page.renderedCapturedAt || page.rawCapturedAt, extractedAt: new Date().toISOString(), status: page.status,
     contentType: page.contentType, captureMode: page.captureMode, dismissedOverlays: [...page.dismissedOverlays],
-    consent: { ...page.consent }, cache: { ...page.cache } };
+    consent: { ...page.consent }, cache: { ...page.cache },
+    ...(page.profile ? { profile: structuredClone(page.profile) } : {}) };
 }
 function pageHtml(page) { return page.renderedHtml ?? page.rawHtml ?? page.rawBody.toString('utf8'); }
 function pageDocument(page) { return parseHTML(pageHtml(page)).document; }
@@ -131,11 +157,11 @@ function fallbackNeeded(page, result, type, settings) {
 
 async function withCapture(url, options, type, operation) {
   const requestedUrl = validateUrl(url);
-  const settings = extractionOptions(options);
+  const settings = await operationSettings(requestedUrl, options);
   if (settings.cookieFile || settings.cookiesFromBrowser || settings.session) settings.cookieJar = options[sessionCookies] || await loadSessionCookies(settings, requestedUrl);
   settings.passiveTrackerCapture = type === 'tracker-intelligence';
   settings.headerOrigin = new URL(requestedUrl).origin;
-  settings.scopedHeaderNames = Object.keys(settings.headers || {}).filter(name => name !== 'user-agent');
+  settings.scopedHeaderNames = scopedHeaders(settings, options);
   const session = options[analysisSession];
   const capture = session || new CaptureManager(settings);
   settings.observeResource = event => capture.recordResource(event);
@@ -165,6 +191,9 @@ async function withCapture(url, options, type, operation) {
     return { ...pageMetadata(page), type, ...result };
   } catch (error) {
     if (settings.signal?.aborted) throw new FetcharyFetchError('extraction aborted', { url: requestedUrl, cause: settings.signal.reason });
+    if (error instanceof FetcharyFetchError || error instanceof FetcharyBrowserError) {
+      error.profile = profileMetadata(settings, error instanceof FetcharyBrowserError ? 'browser' : 'http');
+    }
     throw error;
   } finally { if (!session) await capture.close(); }
 }
@@ -172,15 +201,16 @@ async function withCapture(url, options, type, operation) {
 async function analyse(url, options = {}) {
   const started = performance.now();
   const requestedUrl = validateUrl(url);
-  const settings = extractionOptions(options);
+  let settings = extractionOptions(options);
   await contacts.validateDefaultCountry(options.defaultCountry);
   if (options.binary) throw new FetcharyValidationError('binary is not supported for analyse');
   for (const name of ['selector','all','attribute','format','platform','unique','includeMetadata','sources','includeStylesheets','includeSelectors','ignoreSelectors','productSelector','priceSelector','country','language','details','deobfuscate']) {
     if (Object.hasOwn(options, name)) throw new FetcharyValidationError(`${name} is not supported for analyse`);
   }
+  settings = await operationSettings(requestedUrl, options);
   if (settings.cookieFile || settings.cookiesFromBrowser || settings.session) settings.cookieJar = await loadSessionCookies(settings, requestedUrl);
   settings.headerOrigin = new URL(requestedUrl).origin;
-  settings.scopedHeaderNames = Object.keys(settings.headers || {}).filter(name => name !== 'user-agent');
+  settings.scopedHeaderNames = scopedHeaders(settings, options);
   const session = createCaptureSession(requestedUrl, settings);
   const methods = { favicon: extractFavicon, links: extractLinks, 'social-links': extractSocialLinks,
     emails: extractEmails, telephone: extractTelephone, images: extractImages, documents: extractDocuments,
@@ -192,7 +222,8 @@ async function analyse(url, options = {}) {
     const sections = {};
     const settled = await Promise.allSettled(entries.map(async ([type, method]) => {
       const sectionStarted = performance.now();
-      try { return await method(requestedUrl, { ...options, binary: false, [analysisSession]: session, [sessionCookies]: settings.cookieJar }); }
+      try { return await method(requestedUrl, { ...options, binary: false, [analysisSession]: session,
+        [resolvedRequestProfile]: settings[resolvedRequestProfile], [sessionCookies]: settings.cookieJar }); }
       finally { sections[type] = performance.now() - sectionStarted; }
     }));
     if (settings.signal?.aborted) throw new FetcharyFetchError('analysis aborted', { url: requestedUrl, cause: settings.signal.reason });
@@ -365,7 +396,7 @@ async function extractProfilePicture(url, options = {}) {
     const image = await selectImage(candidates, settings);
     if (!image) throw new FetcharyNotFoundError('no accessible profile picture found on this public profile', { url: requestedUrl });
     const profile = rendered?.profile || raw?.profile;
-    return { data: { platform: vendor.name, profile, image }, vendor: vendor.name, platform: vendor.name, profile, image };
+    return { data: { platform: vendor.name, profile, image }, vendor: vendor.name, platform: vendor.name, socialProfile: profile, image };
   });
 }
 
@@ -476,6 +507,7 @@ async function extractSocialInsights(url, options = {}) {
     return { requestedUrl, finalUrl: requestedUrl, rawFinalUrl: requestedUrl, extractedAt: new Date().toISOString(), capturedAt: null,
       captureMode: error instanceof FetcharyBrowserError ? 'browser' : 'http', status: error.status, contentType: null, dismissedOverlays: [], cache: { hit: false, ageMs: 0, ttlMs: validateCacheTtl(options.cacheTtlMs) },
       consent: consentMetadata({ detected: false, provider: null }, options.consent ?? 'reject'),
+      ...(error.profile ? { profile: structuredClone(error.profile) } : {}),
       type: 'social-insights', data, vendor: data.platform, followers: null };
   });
 }
@@ -494,7 +526,8 @@ function clearCache() { sharedCaptureCache.clear(); }
 function createExtractor(options = {}) {
   const settings = extractionOptions(options);
   const cache = createCaptureCache({ maxEntries: options.maxEntries, maxCacheBytes: options.maxCacheBytes });
-  let defaults = { ...options, headers: settings.headers, blockedResourceTypes: settings.blockedResourceTypes };
+  const manager = options[profileManagerOption] || createProfileManager();
+  let defaults = { ...options, ...validateProfileOptions(options), headers: settings.headers, blockedResourceTypes: settings.blockedResourceTypes };
   defaults.domainOptions = domainRules(options.domainOptions, defaults, extractionOptions);
   const client = {
     clearCache: () => cache.clear(),
@@ -502,14 +535,15 @@ function createExtractor(options = {}) {
     configure(updates) {
       validateOptionsObject(updates);
       for (const name of ['maxEntries', 'maxCacheBytes']) if (Object.hasOwn(updates, name)) throw new FetcharyValidationError(`${name} can only be set when creating an extractor`);
-      const next = { ...defaults, ...updates };
+      const next = mergeOptions(defaults, updates);
       const settings = extractionOptions(next);
       const rules = domainRules(next.domainOptions, next, extractionOptions);
-      defaults = { ...next, headers: settings.headers, blockedResourceTypes: settings.blockedResourceTypes, domainOptions: rules };
+      defaults = { ...next, ...validateProfileOptions(next), headers: settings.headers, blockedResourceTypes: settings.blockedResourceTypes, domainOptions: rules };
       return client;
     },
   };
-  const configured = (url, overrides) => { validateOptionsObject(overrides); return { ...optionsForDomain(url, defaults, overrides), [clientCache]: cache }; };
+  const configured = (url, overrides) => { validateOptionsObject(overrides); return { ...optionsForDomain(url, defaults, overrides),
+    [clientCache]: cache, [profileManagerOption]: manager }; };
   for (const [name, method] of Object.entries({ analyse, extract, extractText, extractHtml, extractFavicon, extractImages, extractVideos, extractSocialLinks, extractSocialAvatar, extractProfilePicture, extractSocialInsights, extractEmails, extractTelephone, extractLinks, extractDocuments, extractMetadata, extractStructuredData, extractTrackerIntelligence, extractPrice })) client[name] = async (url, overrides = {}) => method(url, configured(url, overrides));
   client.extractSelector = async (url, selectorOrOptions = {}, overrides = {}) => typeof selectorOrOptions === 'string'
     ? extractSelector(url, { ...configured(url, overrides), selector: selectorOrOptions })

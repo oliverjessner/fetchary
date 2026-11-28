@@ -8,7 +8,7 @@ const api = require('../src');
 const { main } = require('../cli');
 const url = 'https://example.test/path/page';
 function options(html, extra = {}) {
-  return { mode: 'http', allowPrivateNetwork: true, fetch: async target => {
+  return { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch: async target => {
     assert.equal(target, url, 'only capture the supplied page');
     return new Response(html, { headers: { 'content-type': 'text/html' } });
   }, ...extra };

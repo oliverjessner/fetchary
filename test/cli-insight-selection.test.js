@@ -8,7 +8,7 @@ const api = require('../src');
 const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures/social', name), 'utf8');
 const tiktok = 'https://www.tiktok.com/@example';
 function settings(body, status = 200) {
-  return { mode: 'http', allowPrivateNetwork: true, fetch: async () => new Response(body, { status, headers: { 'content-type': 'text/html' } }) };
+  return { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch: async () => new Response(body, { status, headers: { 'content-type': 'text/html' } }) };
 }
 async function run(url, flags, options = settings(fixture('tiktok-profile.html'))) {
   let stdout = ''; let stderr = '';

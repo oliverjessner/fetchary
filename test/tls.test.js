@@ -14,7 +14,7 @@ const fixture = name => fs.readFileSync(path.join(__dirname, 'fixtures/tls', nam
 const key = fixture('leaf-key.pem');
 const chain = fixture('leaf.pem') + fixture('intermediate.pem');
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"></svg>';
-const options = { allowPrivateNetwork: true, mode: 'http', timeout: 15000 };
+const options = { profileRotation: 'off', allowPrivateNetwork: true, mode: 'http', timeout: 15000 };
 
 async function site(t, cert = fixture('selfsigned.pem'), handler = (_, response) => response.end('<p>TLS page</p>')) {
   const server = https.createServer({ key, cert }, handler);

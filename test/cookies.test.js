@@ -84,7 +84,7 @@ test('HTTP follows redirects with domain/path cookies, strips raw auth headers a
 
 test('cookie-file captures bypass global/client caches, reload changed files and leave anonymous entries isolated', async t => {
   const cookieFile=file(t,JSON.stringify([cookie()]));let requests=0;
-  const options={mode:'http',lookup:publicLookup,fetch:async(target,settings)=>{requests++;return new Response(`<p>${settings.headers.cookie?'Signed in':'Anonymous'}</p>`,{headers:{'content-type':'text/html'}});}};
+  const options={profileRotation:'off',mode:'http',lookup:publicLookup,fetch:async(target,settings)=>{requests++;return new Response(`<p>${settings.headers.cookie?'Signed in':'Anonymous'}</p>`,{headers:{'content-type':'text/html'}});}};
   const client=api.createExtractor(options);
   assert.equal((await client.extractText(root)).data,'Anonymous');assert.equal(requests,1);
   await Promise.all([client.extractText(root,{cookieFile}),client.extractText(root,{cookieFile})]);assert.equal(requests,3);

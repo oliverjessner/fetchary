@@ -9,7 +9,7 @@ const api = require('../src');
 const { main } = require('../cli');
 const url = 'https://example.test/path/page';
 function options(html, extra = {}) {
-  return { mode: 'http', allowPrivateNetwork: true, fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }), ...extra };
+  return { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }), ...extra };
 }
 async function cli(type, flags, settings) {
   let stdout = ''; let stderr = '';
@@ -161,7 +161,7 @@ test('real HTTP CLI and Chromium discover documents inserted by JavaScript witho
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   t.after(() => new Promise(resolve => server.close(resolve)));
   const target = `http://127.0.0.1:${server.address().port}/`;
-  const settings = { mode: 'browser', waitAfterLoad: 0, allowPrivateNetwork: true, timeout: 5000 };
+  const settings = { mode: 'browser', waitAfterLoad: 0, profileRotation: 'off', allowPrivateNetwork: true, timeout: 5000 };
   const links = await api.extractLinks(target, settings);
   const documents = await api.extractDocuments(target, settings);
   assert.equal(documents.cache.hit, true); assert.deepEqual(documents.data[0].rel, ['nofollow']);

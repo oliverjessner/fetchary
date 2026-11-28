@@ -45,6 +45,7 @@ test('CLI passes each consent policy to HTTP extraction without starting a brows
   clearCache();
   let requests = 0; let launches = 0;
   const options = {
+    profileRotation: 'off',
     allowPrivateNetwork: true,
     fetch: async () => {
       requests++;
