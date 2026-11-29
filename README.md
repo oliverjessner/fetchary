@@ -1,3 +1,5 @@
+![NPM Downloads](https://img.shields.io/npm/dy/fetchary)
+
 <p align="center">
   <img src="assets/images/logo/logo_raw_trans_250.webp" alt="Fetchary logo" width="128">
 </p>
