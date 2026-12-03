@@ -283,11 +283,24 @@ function assertVersionIsNotPublished() {
 function npmPack(destination) {
   process.stdout.write('\n==> Build npm tarball\n');
   const output = capture('npm', ['pack', '--json', '--pack-destination', destination], repoRoot);
-  const result = JSON.parse(output);
-  if (!Array.isArray(result) || !result[0]?.filename) {
+  let result;
+  try { result = JSON.parse(output); } catch {
+    throw new Error('npm pack did not return valid JSON tarball metadata.');
+  }
+  // npm <= 11 returns an array; npm 12 keys the metadata by package name.
+  // This publisher packs exactly one package, so reject ambiguous output.
+  const entries = Array.isArray(result) ? result
+    : result && typeof result === 'object' && Object.keys(result).length === 1 && Object.hasOwn(result, packageJson.name)
+      ? [result[packageJson.name]] : [];
+  const tarball = entries.length === 1 ? entries[0] : null;
+  if (!tarball || typeof tarball !== 'object' || Array.isArray(tarball)
+    || typeof tarball.filename !== 'string' || !tarball.filename.endsWith('.tgz')
+    || /[/\\]/.test(tarball.filename) || path.basename(tarball.filename) !== tarball.filename
+    || tarball.name !== undefined && tarball.name !== packageJson.name
+    || tarball.version !== undefined && tarball.version !== packageJson.version) {
     throw new Error('npm pack did not return tarball metadata.');
   }
-  return result[0];
+  return tarball;
 }
 
 async function sha256File(filePath) {

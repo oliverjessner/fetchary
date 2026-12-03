@@ -2,6 +2,7 @@
 
 - Apply response cookies before HTTP redirects and later resource requests within an authenticated operation. Respect replacement, deletion, expiration and cookie scope, including multiple `Set-Cookie` headers with `Expires` dates. Preserve browser-managed cookies and isolate updates in memory without modifying saved sessions or cookie exports; add regression tests.
 - Redact authenticated request URLs and raw transport error details from cookie-authenticated failures while retaining known error classes, HTTP status, phases and safe failure reasons.
+- Support npm 12's package-name-keyed `npm pack --json` output in the publisher while retaining compatibility with older array output; reject ambiguous or mismatched package metadata before publication.
 
 # 3.0.0
 

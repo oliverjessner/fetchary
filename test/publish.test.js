@@ -56,6 +56,8 @@ if (command === 'npm') {
   if (args[0] === 'pack') {
     const directory = args[args.indexOf('--pack-destination') + 1];
     fs.writeFileSync(path.join(directory, 'fetchary.tgz'), 'mock package bytes');
+    if (Object.hasOwn(scenario, 'packStdout')) succeed(scenario.packStdout);
+    if (Object.hasOwn(scenario, 'packOutput')) succeed(JSON.stringify(scenario.packOutput));
     succeed(JSON.stringify([{ filename: 'fetchary.tgz' }]));
   }
   if (args[0] === 'whoami') succeed('test-account\\n');
@@ -185,6 +187,66 @@ test('full publish creates the GitHub release after pushing the Homebrew formula
   assert.match(postInstallBody, /network_access: true/);
   assert.ok(formula.indexOf(postInstallBody) > formula.indexOf(installBody));
   assert.match(result.stdout, /npm, Homebrew tap, GitHub release/);
+});
+
+test('publish accepts legacy arrays and npm 12 package-keyed tarball metadata', async t => {
+  const metadata = { name: 'fetchary', version: '1.2.0', filename: 'fetchary.tgz' };
+  for (const [label, packOutput] of [
+    ['legacy array', [metadata]],
+    ['npm 12 package-keyed object', { fetchary: metadata }],
+  ]) await t.test(label, t => {
+    const result = runPublish(t, [], { brew: true, packOutput });
+    assert.equal(result.status, 0, result.stderr);
+    const pack = result.commands.findIndex(entry => entry.command === 'npm' && entry.args[0] === 'pack');
+    const npmPublish = result.commands.findIndex(entry => entry.command === 'npm' && entry.args[0] === 'publish');
+    const download = result.commands.findIndex(entry => entry.command === 'registry-download');
+    const tapPush = result.commands.findIndex(entry => entry.command === 'git' && entry.args[0] === 'push' && !entry.args.includes('--dry-run'));
+    const release = result.commands.findIndex(entry => entry.command === 'gh' && entry.args[0] === 'release');
+    assert.ok(pack >= 0 && npmPublish > pack && download > npmPublish && tapPush > download && release > tapPush);
+    const formula = fs.readFileSync(path.join(result.tapPath, 'Formula/fetchary.rb'), 'utf8');
+    assert.ok(formula.includes(sha256('mock package bytes')), 'metadata selects the tarball whose bytes are verified');
+  });
+});
+
+test('invalid tarball metadata stops before npm publication', async t => {
+  const metadata = { name: 'fetchary', version: '1.2.0', filename: 'fetchary.tgz' };
+  for (const [label, scenario] of [
+    ['invalid JSON', { packStdout: '{invalid JSON' }],
+    ['null output', { packOutput: null }],
+    ['empty array', { packOutput: [] }],
+    ['empty object', { packOutput: {} }],
+    ['missing filename', { packOutput: { fetchary: { name: 'fetchary', version: '1.2.0' } } }],
+    ['empty filename', { packOutput: [{ ...metadata, filename: '' }] }],
+    ['non-string filename', { packOutput: [{ ...metadata, filename: 12 }] }],
+    ['multiple array entries', { packOutput: [metadata, metadata] }],
+    ['multiple package keys', { packOutput: { fetchary: metadata, other: metadata } }],
+    ['mismatched name', { packOutput: { fetchary: { ...metadata, name: 'other' } } }],
+    ['mismatched version', { packOutput: [{ ...metadata, version: '1.1.0' }] }],
+    ['parent directory filename', { packOutput: [{ ...metadata, filename: '../fetchary.tgz' }] }],
+    ['absolute filename', { packOutput: { fetchary: { ...metadata, filename: '/tmp/fetchary.tgz' } } }],
+    ['Windows directory filename', { packOutput: [{ ...metadata, filename: '..\\fetchary.tgz' }] }],
+    ['non-tarball filename', { packOutput: [{ ...metadata, filename: 'fetchary.json' }] }],
+  ]) await t.test(label, t => {
+    const result = runPublish(t, ['--skip-github'], scenario);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /npm pack.*(?:metadata|JSON)/);
+    assert.equal(result.commands.some(entry => entry.command === 'npm' && entry.args[0] === 'publish'), false);
+    assert.equal(result.commands.some(entry => entry.command === 'registry-download'), false);
+  });
+});
+
+test('package-keyed metadata for another package cannot publish or update release destinations', t => {
+  const result = runPublish(t, [], { brew: true,
+    packOutput: { other: { name: 'other', version: '1.2.0', filename: 'fetchary.tgz' } },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /npm pack.*(?:metadata|JSON)/);
+  assert.equal(result.commands.some(entry => entry.command === 'npm' && entry.args[0] === 'publish'), false);
+  assert.equal(result.commands.some(entry => entry.command === 'registry-download'), false);
+  assert.equal(result.commands.some(entry => entry.command === 'git' && ['add', 'commit'].includes(entry.args[0])), false);
+  assert.equal(result.commands.some(entry => entry.command === 'git' && entry.args[0] === 'push' && !entry.args.includes('--dry-run')), false);
+  assert.equal(result.commands.some(entry => entry.command === 'gh' && entry.args[0] === 'release'), false);
+  assert.equal(fs.existsSync(path.join(result.tapPath, 'Formula/fetchary.rb')), false);
 });
 
 test('Homebrew release-age exceptions are limited to exactly pinned direct dependencies', () => {
