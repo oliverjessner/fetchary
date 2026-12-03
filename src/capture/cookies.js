@@ -149,6 +149,13 @@ function parseResponseCookie(value, target, now) {
   if (input.name.startsWith('__Host-') && (domainAttribute || !rootPathAttribute)) return null;
   // A valid Max-Age always wins, regardless of the attribute order.
   input.expires = maxAge !== undefined ? maxAge <= 0 ? 0 : Math.min(MAX_EXPIRES, now + maxAge) : expires ?? -1;
+  if (input.expires !== -1 && input.expires <= now) {
+    // Deletion placeholders need not be valid active values. Check the original
+    // size and controls before discarding the value, then validate the identity
+    // and all other attributes through the same normalization as active cookies.
+    if (input.name.length + input.value.length > 4096 || /[\x00-\x1F\x7F-\x9F]/.test(input.value)) return null;
+    input.value = '';
+  }
   try {
     const cookie = normalizeCookie(input, 0, 'Set-Cookie');
     // Keep the full relative lifetime, even between whole epoch seconds.

@@ -1,3 +1,7 @@
+# 3.0.2
+
+- Delete expired response cookies with placeholders such as `delete me` after applying `Max-Age` precedence over `Expires`. Preserve strict active-value validation, original value size and control-character checks, cookie identity and attribute validation, and HTTPS downgrade protection. Add synthetic redirect, browser handoff and cookie-validation regressions without modifying saved sessions.
+
 # 3.0.1
 
 - Apply response cookies before HTTP redirects and later resource requests within an authenticated operation. Respect replacement, deletion, expiration and cookie scope, including multiple `Set-Cookie` headers with `Expires` dates. Preserve browser-managed cookies and isolate updates in memory without modifying saved sessions or cookie exports; add regression tests.

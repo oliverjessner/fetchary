@@ -68,6 +68,148 @@ test('deletions remain deleted through later responses and browser imports', () 
   }
 });
 
+test('expired response cookies accept a deletion placeholder containing spaces', () => {
+  for (const expiration of ['Max-Age=0', 'Max-Age=-1', 'Expires=Thu, 01 Jan 1970 00:00:00 GMT']) {
+    const jar = jarFor([cookie(), cookie({ name: 'other', value: 'retained' })]);
+    jar.storeFromResponse(root, headers(`session=delete me; Path=/; Secure; HttpOnly; SameSite=None; ${expiration}`));
+    assert.deepEqual(sent(jar), ['other=retained']);
+    assert.deepEqual(jar.browserCookies().map(item => item.name), ['other']);
+    jar.storeFromResponse(root, headers('later=retained; Path=/; Secure'));
+    assert.deepEqual(sent(jar), ['other=retained', 'later=retained']);
+  }
+});
+
+test('deletion placeholders respect Max-Age precedence in either attribute order', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2030, 0, 1) });
+  for (const attributes of [
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=10',
+    'Max-Age=10; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ]) {
+    const jar = jarFor();
+    jar.storeFromResponse(root, headers(`session=delete me; Path=/; Secure; ${attributes}`));
+    // This is an active cookie, so the invalid value cannot replace or delete it.
+    assert.deepEqual(sent(jar), ['session=saved']);
+    jar.storeFromResponse(root, headers(`session=renewed; Path=/; Secure; ${attributes}`));
+    assert.deepEqual(sent(jar), ['session=renewed']);
+    assert.equal(jar.browserCookies()[0].expires, Date.now() / 1000 + 10);
+  }
+  for (const attributes of [
+    'Expires=Thu, 01 Jan 2099 00:00:00 GMT; Max-Age=0',
+    'Max-Age=0; Expires=Thu, 01 Jan 2099 00:00:00 GMT',
+  ]) {
+    const jar = jarFor();
+    jar.storeFromResponse(root, headers(`session=delete me; Path=/; Secure; ${attributes}`));
+    assert.equal(jar.header(root), '');
+    assert.deepEqual(jar.browserCookies(), []);
+  }
+});
+
+test('invalid active response cookie values remain rejected without changing saved cookies', () => {
+  for (const expiration of ['', '; Max-Age=60', '; Expires=Thu, 01 Jan 2099 00:00:00 GMT']) {
+    const jar = jarFor();
+    jar.storeFromResponse(root, headers(
+      `session=delete me; Path=/; Secure${expiration}`,
+      `new=delete me; Path=/; Secure${expiration}`,
+    ));
+    assert.deepEqual(sent(jar), ['session=saved']);
+    assert.equal(jar.browserCookies().length, 1);
+  }
+});
+
+test('spaced deletion placeholders remove only the exact domain-path-name identity', () => {
+  const child = 'https://sub.example.test/account/profile';
+  const jar = jarFor([
+    cookie({ hostOnly: false }),
+    cookie({ value: 'account', path: '/account' }),
+    cookie({ value: 'child', domain: 'sub.example.test', hostOnly: false }),
+    cookie({ value: 'sibling', domain: 'other.example.test' }),
+    cookie({ name: 'other', value: 'retained' }),
+  ]);
+  const before = jar.browserCookies();
+  jar.storeFromResponse(child, headers('session=delete me; Domain=.SUB.EXAMPLE.TEST; Path=/; Secure; Max-Age=0'));
+  assert.deepEqual(jar.browserCookies(), before.filter(item => item.domain !== '.sub.example.test'));
+  assert.deepEqual(sent(jar, child), ['session=saved']);
+  assert.deepEqual(sent(jar), ['session=account', 'session=saved', 'other=retained']);
+  jar.storeFromResponse(root, headers('session=delete me; Path=/account; Secure; Expires=Thu, 01 Jan 1970 00:00:00 GMT'));
+  assert.deepEqual(jar.browserCookies(), before.filter(item => item.domain !== '.sub.example.test' && item.path !== '/account'));
+  assert.deepEqual(sent(jar, 'https://other.example.test/'), ['session=saved', 'session=sibling']);
+});
+
+test('spaced deletion placeholders preserve host-only delivery and replacement identity rules', () => {
+  const child = 'https://sub.example.test/';
+  for (const hostOnly of [true, false]) {
+    const jar = jarFor([cookie({ hostOnly })]);
+    assert.equal(jar.header(child), hostOnly ? '' : 'session=saved');
+    // HostOnly is a delivery boundary, not part of the replacement key.
+    const domain = hostOnly ? '; Domain=.example.test' : '';
+    jar.storeFromResponse(root, headers(`session=delete me; Path=/; Secure; Max-Age=0${domain}`));
+    assert.equal(jar.header(root), '');
+    assert.equal(jar.header(child), '');
+    assert.deepEqual(jar.browserCookies(), []);
+  }
+});
+
+test('expired placeholders still enforce cookie identities, attributes and prefix restrictions', () => {
+  const entries = [cookie(), cookie({ name: '__Secure-session' }), cookie({ name: '__Host-session' })];
+  const values = [
+    'bad name=delete me; Path=/; Secure',
+    'session=delete me; Domain=other.test; Path=/; Secure',
+    'session=delete me; Domain=example.test/invalid; Path=/; Secure',
+    'session=delete me; Domain=example.test:80; Path=/; Secure',
+    'session=delete me; Domain=example%2Etest; Path=/; Secure',
+    'session=delete me; Domain=example.test.; Path=/; Secure',
+    'session=delete me; Path=/bad path; Secure',
+    'session=delete me; Path=/; SameSite=None',
+    'session=delete me; Path=/; Secure; Partitioned',
+    '__Secure-session=delete me; Path=/',
+    '__Host-session=delete me; Path=/; Secure; Domain=example.test',
+    '__Host-session=delete me; Path=/account; Secure',
+    '__Host-session=delete me; Secure',
+  ];
+  for (const value of values) {
+    const jar = jarFor(entries);
+    const before = jar.browserCookies();
+    assert.doesNotThrow(() => jar.storeFromResponse(root, headers(`${value}; Max-Age=0`)));
+    assert.deepEqual(jar.browserCookies(), before);
+  }
+});
+
+test('spaced deletion placeholders cannot bypass HTTPS downgrade protections', () => {
+  const downgrade = 'http://example.test/account/profile';
+  for (const attributes of [
+    'Path=/; Max-Age=0',
+    'Domain=example.test; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'Path=/; Max-Age=0; Secure',
+  ]) {
+    const jar = jarFor();
+    jar.storeFromResponse(downgrade, headers(`session=delete me; ${attributes}`));
+    assert.deepEqual(sent(jar), ['session=saved']);
+    assert.equal(jar.header(downgrade), '');
+  }
+});
+
+test('expired placeholders retain original value control-character and size limits', () => {
+  const controls = [...Array.from({ length: 32 }, (_, code) => String.fromCharCode(code)),
+    ...Array.from({ length: 33 }, (_, code) => String.fromCharCode(127 + code))];
+  for (const control of controls) {
+    const jar = jarFor();
+    const value = `session=delete${control}me; Path=/; Secure; Max-Age=0`;
+    // Avoid Headers normalizing or rejecting raw values before the jar sees them.
+    assert.doesNotThrow(() => jar.storeFromResponse(root, { getSetCookie: () => [value] }));
+    assert.deepEqual(sent(jar), ['session=saved']);
+  }
+  const maximum = 4096 - 'session'.length;
+  for (const deletionValue of [`delete ${'x'.repeat(maximum)}`, `"${'x'.repeat(maximum)}"`]) {
+    const jar = jarFor();
+    jar.storeFromResponse(root, { getSetCookie: () => [`session=${deletionValue}; Path=/; Secure; Max-Age=0`] });
+    assert.deepEqual(sent(jar), ['session=saved']);
+  }
+  const jar = jarFor();
+  const boundary = `delete ${'x'.repeat(maximum - 'delete '.length)}`;
+  jar.storeFromResponse(root, headers(`session=${boundary}; Path=/; Secure; Max-Age=0`));
+  assert.equal(jar.header(root), '');
+});
+
 test('Max-Age takes precedence over Expires in either attribute order and expires at request time', t => {
   const now = Date.UTC(2030, 0, 1);
   t.mock.timers.enable({ apis: ['Date'], now });

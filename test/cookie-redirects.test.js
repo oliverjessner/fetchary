@@ -72,6 +72,29 @@ test('deletion removes only the matching cookie and cannot resurrect the saved v
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8'))[0].value, 'old-fixture-session');
 });
 
+test('302 deletions with spaced placeholders remove domain cookies before every following redirect', async t => {
+  const origin = 'https://www.example.test'; const start = `${origin}/profile/start`;
+  const file = cookieFile(t, [
+    cookie({ name: 'session', domain: '.www.example.test', hostOnly: false }),
+    cookie({ name: 'login', value: 'old-parent-session', domain: '.example.test', hostOnly: false }),
+    cookie({ name: 'retained', value: 'keep', domain: '.example.test', hostOnly: false }),
+  ]);
+  const before = fs.readFileSync(file); const seen = [];
+  const result = await api.extractText(start, { ...settings, cookieFile: file, fetch: async (target, options) => {
+    seen.push(options.headers.cookie);
+    if (target === start) return redirect('/profile/middle', [
+      'session=delete me; Domain=.www.example.test; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=None',
+      'login=delete me; Domain=.example.test; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; SameSite=None',
+    ]);
+    // Repeating either stale credential recreates the original redirect loop.
+    if (options.headers.cookie !== 'retained=keep') return redirect('/profile/start');
+    return target.endsWith('/middle') ? redirect('/profile/end') : page();
+  } });
+  assert.equal(result.data, 'Reached target');
+  assert.deepEqual(seen, ['session=old-fixture-session; login=old-parent-session; retained=keep', 'retained=keep', 'retained=keep']);
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
 test('Max-Age takes precedence over Expires, while invalid Max-Age falls back to Expires', async t => {
   for (const [attributes, expected] of [
     ['Max-Age=3600; Expires=Thu, 01 Jan 1970 00:00:00 GMT', 'li_at=updated'],
@@ -402,7 +425,7 @@ test('HTTP cookie updates and deletions seed the browser context without restori
       requests.push(options.headers.cookie);
       if (target === start) return redirect('/profile/end', [
         'li_at=browser-handoff-new; Secure; HttpOnly; Path=/',
-        'another=deleted; Max-Age=0; Secure; Path=/',
+        'another=delete me; Max-Age=0; Secure; Path=/',
       ]);
       return page('Raw handoff target');
     },
