@@ -5,6 +5,7 @@ const { isAbsolute } = require('node:path');
 const { CaptureManager, shouldRender, sharedCaptureCache } = require('../capture');
 const { createCaptureSession } = require('../capture/session');
 const { loadCookieJar } = require('../capture/cookies');
+const { sanitizeCookieError } = require('../capture/cookie-errors');
 const { loadBrowserCookieJar } = require('../capture/browser-cookies');
 const { loadSessionJar, validateSessionName, sessionDirectory } = require('../auth/sessions');
 const { createCaptureCache, validateCacheTtl } = require('../capture/cache');
@@ -100,14 +101,23 @@ async function operationSettings(url, options) {
     settings[resolvedRequestProfile] = resolution;
     return applyProfileOptions(settings, resolution, options);
   } catch (error) {
-    if (settings.signal?.aborted) throw new FetcharyFetchError('extraction aborted', { url, cause: settings.signal.reason });
+    if (settings.signal?.aborted) {
+      error = new FetcharyFetchError('extraction aborted', { url, cause: settings.signal.reason });
+      if (settings.cookieFile || settings.cookiesFromBrowser || settings.session) error = sanitizeCookieError(error);
+    }
     throw error;
   }
 }
 
-function loadSessionCookies(settings, url) {
-  if (settings.session) return loadSessionJar(settings.session, url, settings);
-  return settings.cookiesFromBrowser ? loadBrowserCookieJar(settings, url) : loadCookieJar(settings.cookieFile, url, settings.signal);
+async function loadSessionCookies(settings, url) {
+  try {
+    if (settings.session) return await loadSessionJar(settings.session, url, settings);
+    return await (settings.cookiesFromBrowser ? loadBrowserCookieJar(settings, url) : loadCookieJar(settings.cookieFile, url, settings.signal));
+  } catch (error) {
+    if (error instanceof FetcharyFetchError) throw sanitizeCookieError(error);
+    // Import validation errors already contain safe, actionable guidance.
+    throw error;
+  }
 }
 
 function scopedHeaders(settings, options) {
@@ -192,7 +202,11 @@ async function withCapture(url, options, type, operation) {
     settings.signal?.throwIfAborted();
     return { ...pageMetadata(page), type, ...result };
   } catch (error) {
-    if (settings.signal?.aborted) throw new FetcharyFetchError('extraction aborted', { url: requestedUrl, cause: settings.signal.reason });
+    if (settings.signal?.aborted) {
+      error = new FetcharyFetchError('extraction aborted', { url: requestedUrl, cause: settings.signal.reason });
+      if (!settings.cookieJar) throw error;
+    }
+    if (settings.cookieJar) error = sanitizeCookieError(error);
     if (error instanceof FetcharyFetchError || error instanceof FetcharyBrowserError) {
       error.profile = profileMetadata(settings, error instanceof FetcharyBrowserError ? 'browser' : 'http');
     }
@@ -243,7 +257,11 @@ async function analyse(url, options = {}) {
     return { ...pageMetadata(session.page), type: 'analyse', results, errors, summary: { succeeded: entries.length - failed, failed },
       diagnostics: { ...session.getDiagnostics(), durationMs: performance.now() - started, sectionMs: sections } };
   } catch (error) {
-    if (settings.signal?.aborted) throw new FetcharyFetchError('analysis aborted', { url: requestedUrl, cause: settings.signal.reason });
+    if (settings.signal?.aborted) error = new FetcharyFetchError('analysis aborted', { url: requestedUrl, cause: settings.signal.reason });
+    if (settings.cookieJar) error = sanitizeCookieError(error);
+    if (settings.cookieJar && (error instanceof FetcharyFetchError || error instanceof FetcharyBrowserError)) {
+      error.profile = profileMetadata(settings, error instanceof FetcharyBrowserError ? 'browser' : 'http');
+    }
     throw error;
   } finally { await session.close(); }
 }

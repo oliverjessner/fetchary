@@ -893,14 +893,29 @@ entries are neither overwritten nor reused for cookie-file calls.
 
 [CLI cookie-file documentation](CLI.md#signed-in-sessions) defines accepted
 Netscape/JSON formats, validation, bounds and exact hostname/path behavior.
-The native HTTP transport computes scoped Cookie headers on every redirect,
-including auxiliary icon requests. Browser mode seeds a fresh isolated (incognito) context with
+The native HTTP transport computes scoped Cookie headers on every request and
+redirect, including auxiliary icon requests. For `cookieFile`, `session` and
+`cookiesFromBrowser`, response `Set-Cookie` headers update an in-memory jar before
+the next redirect. Cookies replace or delete entries with the same name, domain
+and path; host-only, domain, path, Secure and expiration rules still control
+delivery. `Max-Age` takes precedence over `Expires`, and separate cookie headers
+are preserved even when an `Expires` date contains a comma. A deleted cookie does
+not return from the imported snapshot on a later redirect.
+
+These updates belong to the current operation, including its later resource
+requests. Independent operations load their own snapshots and do not share
+updates, even when they use the same extractor or saved session. No cookie export,
+Chrome profile or Fetchary session file is updated automatically.
+
+Browser mode seeds a fresh isolated (incognito) context with
 relevant cookies using [BrowserContext.setCookie](https://pptr.dev/api/puppeteer.browsercontext.setcookie).
 It preserves HttpOnly, Secure, expiry and SameSite attributes, supports JS-readable
 cookies, and allows normal in-memory browser session updates. Imported credentials
 are stripped from requests outside the initially requested hostname tree.
-The HTTP phase uses the exported values; refreshed browser cookies stay in that
-browser run and are not written back to the export.
+During browser requests, Chromium's Cookie header remains authoritative, so
+response updates and JavaScript cookies are not overwritten by the imported
+snapshot. Refreshed browser cookies stay in that browser run and are not written
+back to the export.
 
 A custom extraction `launchBrowser` used with any session source must expose
 `browser.createBrowserContext()` returning a context with `setCookie()`,
@@ -913,9 +928,15 @@ are absent from result metadata and diagnostics. `cookieFile` cannot be combined
 with a caller-provided Cookie header. No cookie file is read during import or
 `createExtractor()` construction; validation and I/O happen when a method runs.
 
+Cookie-authenticated capture errors omit request URLs and raw transport details,
+including unsafe messages, nested causes and original stacks. Known Fetchary
+error classes, HTTP `status`, supported `phase` values and safe reasons such as
+redirect limits, response limits and timeouts remain available.
+
 An authenticated session may still encounter access checks. This option does
 not automate login or guarantee LinkedIn availability, and it imports no saved
-passwords or browser-profile data.
+passwords or browser-profile data. A redirect or cookie update alone establishes
+neither successful authentication nor `login_required`.
 
 ### Tracker intelligence
 

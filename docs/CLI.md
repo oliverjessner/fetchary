@@ -1325,10 +1325,20 @@ can use matching domain cookies on its `www` subdomain, but a host-only cookie
 for `www.linkedin.com` cannot authenticate the initial bare-host request.
 Use the exact signed-in hostname to avoid an unauthenticated first request.
 
-HTTP captures and auxiliary favicon requests apply the export on each request
-and redirect. Browser mode imports relevant cookies, including HttpOnly cookies,
-into a fresh isolated (incognito) Chromium context before navigation. Browser session updates
-and JavaScript-readable cookies work during that run; the file remains unchanged.
+For `--cookies`, `--session` and `--cookies-from-browser`, HTTP captures apply
+response `Set-Cookie` updates before following a redirect. Updates also apply to
+later resource requests within the same operation. Replacement and deletion use
+the cookie's name, domain and path; host-only, domain, path, Secure and expiration
+rules continue to control delivery. `Max-Age` overrides `Expires`, and multiple
+cookie headers are handled separately, including dates containing commas.
+Deleted cookies are not restored from the imported snapshot.
+
+Updates stay in memory for that operation. Independent invocations load fresh
+snapshots; session files, cookie exports and Chrome profiles are not updated
+automatically. Browser mode imports relevant cookies, including HttpOnly cookies,
+into a fresh isolated (incognito) Chromium context before navigation. Chromium
+then controls its request cookies, preserving response updates and
+JavaScript-readable cookies during that run.
 Custom browser launchers must implement `browser.createBrowserContext()` with
 `setCookie()`, `newPage()` and `close()`.
 
@@ -1340,8 +1350,14 @@ snapshot. Combining a cookie file with an explicit Cookie request header is
 rejected. A missing, malformed, expired-only or unrelated export fails with
 validation exit code 2 without printing cookie values.
 
+Cookie-authenticated failure messages redact request URLs and raw transport
+details. Safe reasons such as redirect limits, response limits and timeouts
+remain available; library errors also retain known HTTP status and phase metadata.
+
 A session import does not guarantee access: expired/revoked sessions, additional
 security checks and CAPTCHA pages can still return `blocked` or `login_required`.
+A redirect or cookie update alone establishes neither successful authentication
+nor `login_required`.
 Fetchary does not solve CAPTCHA, perform an automatic login, change its user
 agent to impersonate a browser, or expose account credentials in extraction
 metadata. Without `--follower`, the full social-insights result retains the

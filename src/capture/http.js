@@ -114,6 +114,10 @@ async function readResource(url, options, maxBytes = options.maxResponseBytes) {
         : nativeResponse(checked.url, { headers: Object.fromEntries(headers), method, body, allowPrivateNetwork: options.allowPrivateNetwork, insecure: options.insecure }, signal, checked.addresses), signal);
       if (!response || !Number.isInteger(response.status)) throw new Error('fetch returned an invalid response');
       if (response.url && response.url !== checked.url.href) await abortable(validateRemoteUrl(response.url, options), signal);
+      // Apply response cookies before computing the next redirect's header.
+      // Chromium owns response/JS cookies for intercepted browser requests;
+      // its outgoing header must never be replaced with this HTTP snapshot.
+      if (!options.cookieHeaderFromBrowser) options.cookieJar?.storeFromResponse(response.url || checked.url, response.headers);
       const location = response.headers?.get?.('location');
       if (options.followRedirects !== false && [301,302,303,307,308].includes(response.status) && location) {
         const next = new URL(location, checked.url);
