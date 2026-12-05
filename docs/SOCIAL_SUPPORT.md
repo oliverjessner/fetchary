@@ -213,7 +213,9 @@ Tests: `test/semantic.test.js`,
   sufficient when these fields are present; no browser-only requirement is imposed.
 - Repository insights: `stars` and `forks` from links targeting that repository's
   `/stargazers`, `/forks`, or legacy `/network/members` page. Exact tooltips take
-  precedence over compact counters. Watchers are not reported as stars or forks.
+  precedence over compact counters. The new repository layout also provides
+  embedded sidebar counts, matched by repository owner, name and metric paths.
+  Watchers are not reported as stars or forks.
   These two metrics stay separate from profile followers and likes.
 - Limits: following counts, release metrics and post metrics are unsupported.
   A release link does not trigger an additional request for repository counters.

@@ -1,3 +1,7 @@
+# 3.0.3
+
+- Fix missing GitHub repository stars in the new repository layout by reading matching embedded sidebar data.
+
 # 3.0.2
 
 - Delete expired response cookies with placeholders such as `delete me` after applying `Max-Age` precedence over `Expires`. Preserve strict active-value validation, original value size and control-character checks, cookie identity and attribute validation, and HTTPS downgrade protection. Add synthetic redirect, browser handoff and cookie-validation regressions without modifying saved sessions.

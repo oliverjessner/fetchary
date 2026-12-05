@@ -29,6 +29,37 @@ function profilePicture(document, url) {
   });
 }
 
+function repositorySidebarInsights(document, url, identity, builder) {
+  for (const app of document.querySelectorAll('react-app[app-name="code-view"]')) {
+    if (!isVisible(app)) continue;
+    for (const script of app.querySelectorAll('script[type="application/json"][data-target="react-app.embeddedData"]')) {
+      if (script.closest('react-app') !== app) continue;
+      let payload;
+      try { payload = JSON.parse(script.textContent)?.payload; } catch { continue; }
+      const sidebars = [
+        [payload?.sidebarAbout, 'payload.sidebarAbout'],
+        [payload?.codeViewRepoRoute?.overview?.sidebarAboutData, 'payload.codeViewRepoRoute.overview.sidebarAboutData'],
+      ];
+      for (const [sidebar, field] of sidebars) {
+        if (typeof sidebar?.ownerLogin !== 'string' || typeof sidebar.repoName !== 'string'
+          || `${sidebar.ownerLogin}/${sidebar.repoName}`.toLowerCase() !== identity.id) continue;
+        for (const [metric, countField, pathField, suffix] of [
+          ['stars', 'stargazerCount', 'stargazersPath', 'stargazers'],
+          ['forks', 'forksCount', 'forkNetworkPath', 'forks'],
+        ]) {
+          const count = sidebar[countField];
+          if (!Number.isSafeInteger(count) || count < 0 || typeof sidebar[pathField] !== 'string') continue;
+          let target;
+          try { target = new URL(sidebar[pathField], url); } catch { continue; }
+          if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password || !matches(target.href)
+            || target.pathname.replace(/\/$/, '').toLowerCase() !== `/${identity.id}/${suffix}`) continue;
+          builder.set(metric, count, 'embedded-json', `${field}.${countField}`, false);
+        }
+      }
+    }
+  }
+}
+
 function socialInsights(document, url) {
   const identity = classifyUrl(url);
   const builder = insightBuilder(url, identity.kind === 'profile' ? ['followers'] : identity.kind === 'repository' ? ['stars', 'forks'] : []);
@@ -50,6 +81,7 @@ function socialInsights(document, url) {
         if (parsed) { builder.set(metric, parsed.value, 'vendor', `repository.${metric}`, parsed.approximate); break; }
       }
     }
+    repositorySidebarInsights(document, url, identity, builder);
   }
   return builder.finish();
 }
