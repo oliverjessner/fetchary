@@ -185,3 +185,38 @@ test('Instagram JSON sources honor include/ignore scopes and quoted or hidden so
   assert.deepEqual(read(html, profile, { includeSelectors: ['main'], ignoreSelectors: ['aside'] }).map(post => post.id), ['Inside']);
   assert.deepEqual(read(html).map(post => post.id), ['Inside', 'Ignored', 'Outside']);
 });
+
+test('real Instagram ordered timeline exposes declared previews while date-only alt text leaves timestamps unknown', async () => {
+  const html = fs.readFileSync(path.join(__dirname, 'fixtures/social/instagram-ordered-timeline-real-2026-12-06.html'), 'utf8');
+  const requests = [];
+  const result = await api.extractPosts('https://www.instagram.com/oliverjessner', {
+    mode: 'http', profileRotation: 'off', cacheTtlMs: 0, allowPrivateNetwork: true,
+    fetch: async url => {
+      requests.push(url);
+      return new Response(html, { headers: { 'content-type': 'text/html' } });
+    },
+  });
+  assert.deepEqual(result.data.map(post => post.id), ['DIlxZqqtvpT', 'DPELy-1iGf-']);
+  assert.equal(result.posts, result.data);
+  for (const post of result.data) {
+    assert.equal(post.author, 'oliverjessner');
+    assert.equal(typeof post.text, 'string');
+    assert.equal(post.publishedAt, null, 'calendar dates in alt text do not establish an absolute publication timestamp');
+    assert.deepEqual(post.media, [{ type: 'image', url: `https://media.example.test/instagram/${post.id}.jpg` }]);
+  }
+  assert.deepEqual(requests, ['https://www.instagram.com/oliverjessner']);
+});
+
+test('Instagram preview fallback never adds a poster beside actual video or carousel attachments', () => {
+  const result = read(direct(legacy('Video', { video_url: 'https://media.example.test/actual.mp4',
+    display_uri: 'https://media.example.test/poster.jpg' }))
+    + direct(legacy('Carousel', { display_uri: 'https://media.example.test/parent-preview.jpg',
+      carousel_media: [{ image_versions2: { candidates: [{ url: 'https://media.example.test/actual.jpg' }] } }],
+    })) + direct(legacy('Photo', { display_url: 'https://media.example.test/photo.jpg',
+      display_uri: 'https://media.example.test/photo-preview.jpg' }))
+    + direct(legacy('UnsafePreview', { display_uri: 'https://user:secret@media.example.test/private.jpg' })));
+  assert.deepEqual(result[0].media, [{ type: 'video', url: 'https://media.example.test/actual.mp4' }]);
+  assert.deepEqual(result[1].media, [{ type: 'image', url: 'https://media.example.test/actual.jpg' }]);
+  assert.deepEqual(result[2].media, [{ type: 'image', url: 'https://media.example.test/photo.jpg' }]);
+  assert.deepEqual(result[3].media, []);
+});

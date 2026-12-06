@@ -61,7 +61,8 @@ function sanitizeCookieError(error) {
     timedOut ||= read(current, 'name') === 'TimeoutError';
     aborted ||= read(current, 'name') === 'AbortError';
     if (reason === undefined && SAFE_REASONS.has(candidateReason)) reason = candidateReason;
-    if (status === undefined && Number.isInteger(candidateStatus) && candidateStatus >= 100 && candidateStatus <= 599) status = candidateStatus;
+    if (status === undefined && Number.isInteger(candidateStatus)
+      && (candidateStatus >= 100 && candidateStatus <= 599 || candidateStatus === 999)) status = candidateStatus;
     if (phase === undefined && SAFE_PHASES.has(candidatePhase)) phase = candidatePhase;
     if (code === undefined && SAFE_CODES.has(candidateCode)) code = candidateCode;
     current = read(current, 'cause');

@@ -612,6 +612,12 @@ and mismatched post identities are ignored. DOM-only links cannot establish ever
 reply, repost or recommendation relationship.
 Non-HTML responses and recognized login/challenge pages produce empty arrays.
 HTTP and browser transport failures retain their usual errors and exit codes.
+Authenticated failures preserve safe status information, including LinkedIn's
+nonstandard HTTP `999`; importing a session does not guarantee platform access.
+Instagram previews exposed as `display_uri` can supply an image when no attachment
+URL is available, without adding a poster beside existing video/carousel media.
+Meta's optional same-platform `POST /ajax/bz` analytics are aborted during browser
+capture; unrelated resource failures still reject the extraction.
 Malformed JSON is skipped. Embedded traversal is limited to 10,000 objects/items
 and 64 nesting levels per platform and snapshot, with up to 64 media references per post.
 

@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { parseHTML } = require('linkedom');
 const api = require('../src');
 const { postLinks } = require('../src/extract/posts');
@@ -24,6 +26,8 @@ const timeline = entries => ({ data: { user: { result: { timeline_v2: { timeline
   instructions: [{ type: 'TimelineAddEntries', entries }],
 } } } } } });
 const read = (value, url = profile) => postLinks(parseHTML(json(value)).document, url);
+const capturedProfile = 'https://x.com/oliverjessner';
+const captured = fs.readFileSync(path.join(__dirname, 'fixtures/social/x-profile-oliverjessner-captured.html'), 'utf8');
 
 test('X GraphQL timeline posts expose own text, timestamps and media through one library capture', async () => {
   const value = tweet();
@@ -166,4 +170,84 @@ test('X ignores unsafe and foreign-source media without downloading targets', ()
     ] } },
   ] };
   assert.deepEqual(read(timeline([entry(value)]))[0].media, [{ type: 'video', url: 'https://media.example.test/safe.mp4' }]);
+});
+
+test('X real captured public timeline supplies five captions and an observed image without inventing publication dates', async () => {
+  const requests = [];
+  const result = await api.extractPosts(capturedProfile, {
+    mode: 'http', profileRotation: 'off', insecure: false, allowPrivateNetwork: true, cacheTtlMs: 0,
+    fetch: async url => {
+      requests.push(url);
+      return new Response(captured, { headers: { 'content-type': 'text/html' } });
+    },
+  });
+  assert.equal(result.data.length, 5);
+  assert.ok(result.data.every(post => post.author === 'oliverjessner' && typeof post.text === 'string' && post.text.length > 0));
+  assert.ok(result.data.every(post => post.publishedAt === null), 'Nov 10 and relative labels do not establish an absolute timestamp');
+  assert.deepEqual(result.data.map(post => post.id), ['2120123423468708221', '2129554128279900602',
+    '2129261327239528746', '2129257487144562894', '2128874468596400197']);
+  assert.equal(result.data[0].text, 'I’m rebuilding Emperor as OpenEmperor. We already have a few buildings, walkers, and some game logic implemented.');
+  assert.deepEqual(result.data[0].media, [{ type: 'image', url: 'https://pbs.twimg.com/media/HWww2QIW0AAc_gv?format=jpg&name=large' }]);
+  assert.equal(result.data.filter(post => post.media.length).length, 1);
+  assert.deepEqual(requests, [capturedProfile]);
+});
+
+test('X real card structures preserve pinned discovery order while merging duplicate references and rejecting foreign/quoted cards', () => {
+  const { document } = parseHTML(captured);
+  const firstCard = document.querySelector('li');
+  assert.match(firstCard.textContent, /Pinned/);
+  const duplicate = firstCard.cloneNode(true);
+  firstCard.parentElement.append(duplicate);
+  const foreign = firstCard.cloneNode(true);
+  for (const anchor of foreign.querySelectorAll('a[href]')) anchor.setAttribute('href', anchor.getAttribute('href').replace('/oliverjessner', '/foreign'));
+  firstCard.parentElement.prepend(foreign);
+  const quote = document.createElement('blockquote');
+  quote.append(firstCard.cloneNode(true));
+  document.querySelector('main').append(quote);
+  const result = postLinks(document, capturedProfile);
+  assert.equal(result.length, 5);
+  assert.equal(result[0].id, '2120123423468708221', 'the observed older pinned card is not promoted to newest by an inferred date');
+  assert.ok(result.every(post => post.author === 'oliverjessner'));
+  assert.equal(result[0].media.length, 1);
+});
+
+test('X native media binding ignores unrelated images and does not turn an observed image URL into a video', () => {
+  const { document } = parseHTML(captured);
+  const card = document.querySelector('article');
+  const unrelated = document.createElement('img');
+  unrelated.setAttribute('src', 'https://media.example.test/not-a-post-attachment.jpg');
+  card.prepend(unrelated);
+  const result = postLinks(document, capturedProfile);
+  assert.equal(result[0].media.length, 1);
+  assert.equal(result[0].media[0].type, 'image');
+  assert.ok(!result[0].media.some(item => item.url.includes('not-a-post-attachment')));
+});
+
+test('X captured inert media requires a visible same-post photo link and retains ordinary scopes and hidden rules', () => {
+  for (const change of [
+    document => document.querySelector('a[href$="/photo/1"]').remove(),
+    document => document.querySelector('a[href$="/photo/1"]').setAttribute('href', '/other/status/999/photo/1'),
+    document => document.querySelector('img').closest('[inert]').setAttribute('hidden', ''),
+    document => document.querySelector('img').closest('[inert]').setAttribute('style', 'display:none'),
+    document => document.querySelector('img').closest('[inert]').setAttribute('aria-hidden', 'true'),
+    document => document.querySelector('img').closest('[inert]').setAttribute('style', 'visibility:hidden'),
+  ]) {
+    const { document } = parseHTML(captured);
+    change(document);
+    assert.deepEqual(postLinks(document, capturedProfile)[0].media, []);
+  }
+  for (const selector of ['img', '[inert]', 'a[href$="/photo/1"]']) {
+    const { document } = parseHTML(captured);
+    assert.deepEqual(postLinks(document, capturedProfile, { ignoreSelectors: [selector] })[0].media, [], selector);
+  }
+});
+
+test('X inert photo binding rejects a frame with an unrelated second image candidate', () => {
+  const { document } = parseHTML(captured);
+  const image = document.querySelector('img');
+  const frame = image.closest('[inert]').parentElement;
+  const unrelated = document.createElement('img');
+  unrelated.setAttribute('src', 'https://media.example.test/unrelated-sibling.jpg');
+  frame.append(unrelated);
+  assert.deepEqual(postLinks(document, capturedProfile)[0].media, []);
 });

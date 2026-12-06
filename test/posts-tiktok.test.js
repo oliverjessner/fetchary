@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { parseHTML } = require('linkedom');
 const api = require('../src');
 const { postLinks } = require('../src/extract/posts');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const profile = 'https://www.tiktok.com/@creator';
 const first = '7500000000000000001';
@@ -17,6 +19,22 @@ const script = (value, id = '__UNIVERSAL_DATA_FOR_REHYDRATION__') => `<script id
 const detail = item => script({ __DEFAULT_SCOPE__: { 'webapp.video-detail': { statusCode: 0, itemInfo: { itemStruct: item } } } });
 const item = (id = first, extra = {}) => ({ id, author: { uniqueId: 'Creator' }, desc: 'A TikTok post.', createTime: '1704067200', ...extra });
 const read = (html, target = profile, options = {}) => postLinks(parseHTML(html).document, target, options);
+
+test('TikTok real anonymous profile capture stays unknown when the platform supplies no posts', async () => {
+  const html = fs.readFileSync(path.join(__dirname, 'fixtures/social/tiktok-oliverjessner-profile-2026-12-06.html'), 'utf8');
+  const target = 'https://www.tiktok.com/@oliverjessner';
+  const state = JSON.parse(parseHTML(html).document.querySelector('script').textContent).__DEFAULT_SCOPE__['webapp.user-detail'];
+  assert.equal(state.statusCode, 0);
+  assert.equal(state.userInfo.stats.videoCount, 864);
+  assert.deepEqual(state.userInfo.itemList, []);
+  assert.deepEqual(read(html, target), []);
+  const result = await api.extractPosts(target, { mode: 'http', profileRotation: 'off', allowPrivateNetwork: true, cacheTtlMs: 0,
+    fetch: async () => new Response(html, { headers: { 'content-type': 'text/html' } }),
+  });
+  assert.deepEqual(result.data, []);
+  assert.equal(result.posts, result.data);
+  assert.equal(result.status, 200);
+});
 
 test('TikTok reads named universal video detail through the public API from one HTML capture', async () => {
   const requests = [];

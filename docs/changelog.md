@@ -1,3 +1,9 @@
+# 3.1.1
+
+- Preserve LinkedIn's HTTP 999 in safely reconstructed authenticated errors, including bounded nested causes, without exposing credentials or modifying saved sessions.
+- Read actual Instagram preview images and X timeline captions/photos from captured markup. Keep unavailable timestamps unknown and prevent preview images from inflating attachment counts during duplicate enrichment.
+- Abort Meta's optional `/ajax/bz` analytics uploads before unreadable multipart bodies can fail browser capture; preserve other resource errors. Add sanitized real-capture regressions and document remaining TikTok delivery and Instagram profile/consent limits.
+
 # 3.1.0
 
 - Add `extractPosts()` and `extract posts` for Threads post links, available text, dates and media, with shared capture options and URL-list output.

@@ -1255,6 +1255,11 @@ is retained in `rawUrl`; code-only embedded posts use their constructed permalin
 `publishedAt` is a normalized ISO timestamp only when an absolute publication
 date is available. Unavailable text and dates stay `null`; unavailable media is
 `[]`. Media URLs are references, not verified or downloaded files.
+Instagram's captured `display_uri` can supply an actual preview image when no
+attachment URL is available. It is returned as `type: 'image'`, including for a
+video preview; a video URL is never relabelled as an image. Previews are not added
+beside already available video or carousel attachments. Media array length does
+not establish the original post's attachment count.
 
 The extractor reads links, matching post JSON-LD and recognized platform data:
 Threads `thread_items[].post`, X GraphQL timeline instructions/direct tweet
@@ -1948,6 +1953,14 @@ for inaccessible favicon/avatar candidates. A failed browser resource download
 is a `FetcharyBrowserError` with `phase: 'resource'` and its original transport
 error in `cause`. Byte-limit errors include the effective `maxResponseBytes`
 and a recovery hint without echoing resource URLs into the top-level message.
+Cookie-authenticated errors are reconstructed with safe status/phase information;
+raw URLs, headers, response bodies, stacks and arbitrary causes are not retained.
+The status allowlist is HTTP 100–599 plus exactly LinkedIn's nonstandard `999`,
+including bounded nested causes. Consumers can inspect `error.status === 999`
+as an access failure; preserving it does not make the session accepted by LinkedIn.
+Browser captures abort Meta's optional same-platform `POST /ajax/bz` analytics
+uploads before forwarding them. This avoids Chromium's missing multipart upload
+bytes for that endpoint; other unreadable request bodies still fail normally.
 The default 45 MiB limit applies to external scripts as well as the document and
 rendered HTML; large bundles may require an explicit override, for example
 `{ mode: 'browser', maxResponseBytes: 64 * 1024 * 1024 }`. The aggregate browser

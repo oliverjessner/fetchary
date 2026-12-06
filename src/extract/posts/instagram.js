@@ -29,7 +29,19 @@ function read(root, ctx) {
       ]);
       ctx.mediaAdd(media, 'image', image);
     }
-    return media;
+    let fallback = false;
+    if (!media.length && typeof post.display_uri === 'string') {
+      let path;
+      try {
+        path = new URL(post.display_uri, ctx.base).pathname;
+        try { path = decodeURIComponent(path); } catch {}
+      } catch {}
+      if (path && !/\.(?:mp4|m4v|webm|mov|avi|mkv|ogv|mpeg|mpg|3gp|m3u8|mpd)$/i.test(path)) {
+        ctx.mediaAdd(media, 'image', post.display_uri);
+        fallback = media.length > 0;
+      }
+    }
+    return { media, fallback };
   }
 
   function post(node, timelineAuthor = null) {
@@ -56,10 +68,11 @@ function read(root, ctx) {
     const caption = typeof node.caption === 'string' ? node.caption : node.caption?.text;
     const legacyCaption = Array.isArray(node.edge_media_to_caption?.edges)
       ? node.edge_media_to_caption.edges.find(edge => typeof edge?.node?.text === 'string')?.node.text : null;
+    const attachments = mediaReferences(node);
     ctx.add(url, 'embedded-json', {
       author, text: caption ?? legacyCaption,
       publishedAt: node.taken_at_timestamp ?? node.taken_at,
-      media: mediaReferences(node),
+      media: attachments.media, mediaFallback: attachments.fallback,
     });
   }
 

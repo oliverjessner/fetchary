@@ -16,19 +16,24 @@ oEmbed, account tokens, or private messages.
 `extractPosts()` separately discovers post references and available text, dates
 and media for Threads, X, Instagram, TikTok and LinkedIn. The matrix's post
 support/metric columns describe engagement insights, not this collection API.
-Post discovery uses captured HTML/state only; its platform regressions use
-authored fixtures and do not establish live-site access. See [posts](CLI.md#posts).
+Post discovery uses captured HTML/state only. Its regressions combine authored
+contract cases with reduced anonymous Instagram, TikTok and X captures from
+**2026-12-06**. These fixtures do not guarantee live-site access.
+See [posts](CLI.md#posts) and the [3.1.1 investigation](audits/posts-3.1.1-2026-12-06.md).
 
-Anonymous post-discovery checks on **2026-12-06** returned five X posts from
-`@github` through browser fallback and seven LinkedIn posts from GitHub's company
-page. TikTok's tested `@tiktok` browser snapshot contained no post links or post
-payload. Instagram's `@instagram` and Threads' `@threads` browser captures failed
-in the resource phase before parsing with an unreadable request body. The
-Threads diagnostic traced this to a multipart `/ajax/bz` upload for which Chromium
-did not expose exact bytes. The guarded transport rejects such uploads
-instead of forwarding a potentially altered body. These observations describe
-those anonymous captures, not a guarantee of current or authenticated access.
-The full local suite, including the authored post fixtures, passed 853 tests.
+The 3.1.1 investigation found real Instagram preview images in `display_uri` and
+additional text/photo markup in X's captured timeline. Absolute timestamps were
+absent from those captures and remain unknown. TikTok supplied no own-post payload:
+its post-list requests returned HTTP 200 with empty bodies. Threads still returned
+five posts, four with timestamps. The default Instagram profile encountered a
+remaining consent/unavailable page; the consumer's `profileRotation: 'off'`
+capture exposed twelve posts and twelve preview images.
+
+Meta's optional same-platform `POST /ajax/bz` analytics uploads are now explicitly
+aborted before body reading, avoiding the observed missing multipart bytes.
+Other unreadable uploads and resource failures still reject normally. Authenticated
+LinkedIn errors now preserve exactly HTTP `999` alongside standard status codes;
+this is a diagnostic fix, not proof of accepted session access.
 
 | Platform    | URL Recognition | Social Link Detection | Avatar Extraction | Follower Extraction     | Likes       | Comments    | Views       | Shares      | Profile Support | Post Support | Status  | Notes                                                                      |
 | ----------- | --------------- | --------------------- | ----------------- | ----------------------- | ----------- | ----------- | ----------- | ----------- | --------------- | ------------ | ------- | -------------------------------------------------------------------------- |

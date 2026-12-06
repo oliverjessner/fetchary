@@ -91,6 +91,7 @@ function createCollector(document, pageUrl, options = {}) {
   const included = (options.includeSelectors || []).map(selector => document.querySelector(selector)).filter(Boolean);
   const ignored = (options.ignoreSelectors || []).flatMap(selector => [...document.querySelectorAll(selector)]);
   const results = []; const records = new Map(); const budgets = new Map();
+  const fallbackMediaRecords = new WeakSet();
   const profileUrlAuthor = (platform, value) => {
     const url = httpUrl(value, base);
     return url ? profileAuthor(platform, url, base) : null;
@@ -100,6 +101,17 @@ function createCollector(document, pageUrl, options = {}) {
     if (!element || element.closest('template, noscript, style, [hidden], [aria-hidden="true"], [inert]')) return false;
     const visibleRoot = script ? element.parentElement : element;
     if (visibleRoot && !isVisible(visibleRoot)) return false;
+    return (!options.includeSelectors?.length || included.some(root => root.contains(element)))
+      && !ignored.some(root => root.contains(element));
+  }
+  function visualMediaInScope(element) {
+    // X makes decorative media inert while exposing a separate, visible
+    // permalink overlay. The DOM reader must prove that binding before using
+    // this exception; hidden content and caller scopes still take precedence.
+    if (!element || element.closest('script, template, noscript, style, [hidden], [aria-hidden="true"]')) return false;
+    for (let node = element; node?.getAttribute; node = node.parentElement) {
+      if (/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important)?\s*(?:;|$)/i.test(node.getAttribute('style') || '')) return false;
+    }
     return (!options.includeSelectors?.length || included.some(root => root.contains(element)))
       && !ignored.some(root => root.contains(element));
   }
@@ -136,7 +148,19 @@ function createCollector(document, pageUrl, options = {}) {
     if (!result.author && knownAuthor) { result.author = knownAuthor; result.url = canonical; }
     result.text ||= text(fields.text);
     result.publishedAt ||= publishedAt(fields.publishedAt);
-    for (const item of fields.media || []) mediaAdd(result.media, item.type, item.url);
+    const incoming = [];
+    for (const item of fields.media || []) mediaAdd(incoming, item.type, item.url);
+    if (!incoming.length) return;
+    if (fields.mediaFallback === true) {
+      // One declared preview represents the post until actual attachments are
+      // known. Another alias must not add another preview to the media count.
+      if (result.media.length) return;
+      for (const item of incoming) mediaAdd(result.media, item.type, item.url);
+      fallbackMediaRecords.add(result);
+      return;
+    }
+    if (fallbackMediaRecords.delete(result)) result.media.length = 0;
+    for (const item of incoming) mediaAdd(result.media, item.type, item.url);
   }
   function bestVariant(variants) {
     let best = null; let score = -1;
@@ -174,7 +198,7 @@ function createCollector(document, pageUrl, options = {}) {
     };
   }
 
-  return { base, target, results, inScope, add, mediaAdd, forPlatform,
+  return { base, target, results, inScope, visualMediaInScope, add, mediaAdd, forPlatform,
     identity: value => postIdentity(value, base),
     profileAuthor: (platform, value) => profileAuthor(platform, value, base), profileUrlAuthor };
 }
@@ -211,7 +235,7 @@ function domFields(anchor, identity, ctx) {
   if (permalinks.some(post => !samePost(post, identity))) return {};
   const selectors = {
     threads: '[data-post-text], [data-testid="post-text"], [itemprop="articleBody"], [itemprop="text"]',
-    x: '[data-testid="tweetText"]',
+    x: '[data-testid="tweetText"], div[dir="auto"].letterforms-chirp',
     instagram: '[data-testid="post-caption"], [data-post-text], h1',
     tiktok: '[data-e2e="browse-video-desc"], [data-e2e="video-desc"], [data-e2e="user-post-item-desc"]',
     linkedin: '.update-components-text, .feed-shared-update-v2__description, .feed-shared-text__text-view, [data-post-text]',
@@ -235,13 +259,36 @@ function domFields(anchor, identity, ctx) {
   if (authors.size > 1) return { ambiguousAuthor: true };
   if (authors.size === 1) author = [...authors][0];
   const media = [];
+  const nativeXPhoto = element => {
+    if (identity.platform !== 'x' || element.localName !== 'img') return false;
+    const enclosingLink = element.closest('a[href]');
+    if (enclosingLink) {
+      const post = ctx.identity(enclosingLink.getAttribute('href'));
+      if (!post || !samePost(post, identity)) return false;
+    }
+    const inert = element.closest('[inert]');
+    const frame = inert?.parentElement;
+    if (!frame || frame === root || frame.closest(containerSelector) !== root) return false;
+    const images = [...frame.querySelectorAll('img[src], img[data-delayed-url]')];
+    if (images.length !== 1 || images[0] !== element) return false;
+    return [...frame.querySelectorAll('a[href]')].some(link => {
+      if (!owned(link)) return false;
+      const post = ctx.identity(link.getAttribute('href'));
+      if (!post || !samePost(post, identity)) return false;
+      try { return /\/status\/\d+\/photo\/\d+\/?$/.test(new URL(link.getAttribute('href'), ctx.base).pathname); } catch { return false; }
+    });
+  };
   for (const element of root.querySelectorAll('img[src], img[data-delayed-url], video[src], video source[src]')) {
-    if (!owned(element)) continue;
+    const nativePhoto = nativeXPhoto(element);
+    const inertPhoto = nativePhoto && element.closest(containerSelector) === root && !element.closest(quotedSelector)
+      && ctx.visualMediaInScope(element);
+    if (!owned(element) && !inertPhoto) continue;
     if (identity.platform === 'tiktok' && identity.url.includes('/video/') && element.localName === 'img') continue;
     const link = element.closest('a[href]');
     if (element.localName === 'img' && link && ctx.profileUrlAuthor(identity.platform, link.getAttribute('href'))) continue;
     if (element.localName === 'img' && !element.closest('figure, [data-post-media], [itemprop="image"], [data-testid="tweetPhoto"], [data-e2e="user-post-item"], .update-components-image, .feed-shared-image')
-      && !(identity.platform === 'instagram' && /^Photo by /i.test(element.getAttribute('alt') || ''))) continue;
+      && !(identity.platform === 'instagram' && /^Photo by /i.test(element.getAttribute('alt') || ''))
+      && !nativePhoto) continue;
     ctx.mediaAdd(media, element.localName === 'img' ? 'image' : 'video', element.getAttribute('data-delayed-url') || element.getAttribute('src'));
   }
   return { author, text: content, publishedAt: time, media };

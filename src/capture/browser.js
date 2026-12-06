@@ -6,6 +6,7 @@ const { FetcharyBrowserError } = require('../errors');
 const { browserInstallHint } = require('./browser-install');
 const { launchBrowser } = require('./browser-runtime');
 const { browserRequestBodies } = require('./browser-request-body');
+const { isOptionalMetaTelemetry } = require('./meta-telemetry');
 const { applyBrowserProfile } = require('../profiles/browser');
 const { createConsentHandler } = require('./consent');
 const { discoverVendors, prepareVendorPage, dismissVendorOverlays, prepareVendorSnapshot } = require('../vendors');
@@ -170,6 +171,7 @@ class BrowserCapture {
                   if (request.isNavigationRequest()) throw new Error('unsupported navigation scheme');
                   return await request.abort();
                 }
+                if (isOptionalMetaTelemetry(request, options.url)) return await request.abort();
                 if (!request.isNavigationRequest() && (options.blockedResourceTypes || []).includes(request.resourceType?.())) return await request.abort();
                 const headersForRequest = new Headers(request.headers());
                 // Profile language defaults also belong on cross-origin
