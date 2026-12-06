@@ -19,6 +19,7 @@ exports.extractTelephone = extraction.extractTelephone;
 exports.extractFavicon = extraction.extractFavicon;
 exports.extractImages = extraction.extractImages;
 exports.extractVideos = extraction.extractVideos;
+exports.extractPosts = extraction.extractPosts;
 exports.extractSelector = extraction.extractSelector;
 exports.extractSocialLinks = extraction.extractSocialLinks;
 exports.extractSocialAvatar = extraction.extractSocialAvatar;

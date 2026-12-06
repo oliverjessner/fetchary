@@ -1,3 +1,7 @@
+# Unreleased
+
+- Add `extractPosts()` and `extract posts` for Threads post links, available text, dates and media, with shared capture options and URL-list output.
+
 # 3.0.3
 
 - Fix missing GitHub repository stars in the new repository layout by reading matching embedded sidebar data.

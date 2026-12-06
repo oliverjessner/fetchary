@@ -158,10 +158,16 @@ Tests: `test/semantic.test.js`,
   matches threads.com, so a threads.net extraction may require its public redirect.
 - Implemented insight: profile `followers` from matching JSON or description.
 - Avatar: matching account JSON, named avatar images and verified square metadata.
+- Post discovery: `extractPosts()` / `extract posts` reads Threads permalinks,
+  embedded thread items and post JSON-LD from the supplied snapshot. It returns
+  available text, publication dates and media references, scoped to the requested
+  profile or post. No pagination or per-post requests are made. See
+  [CLI posts](CLI.md#posts) and [library usage](LIBRARY.md).
 - Browser: optional for embedded state, otherwise rendered profile data may be
   needed. Optional-cookie rejection is covered. No post engagement parser exists.
 - Tests: Threads cases in `followers.test.js`, `extract.test.js`,
-  `vendor-browser.test.js`; login and missing-field behavior use shared tests.
+  `vendor-browser.test.js`, plus `posts.test.js`, `posts-integration.test.js` and
+  `cli-posts.test.js`; login and missing-field behavior use shared tests.
 
 ## LinkedIn
 

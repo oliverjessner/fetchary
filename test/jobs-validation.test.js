@@ -46,7 +46,7 @@ test('empty input jobs and all existing extraction types are supported', () => {
   assert.equal(normalizeJobOptions({ urls: [], extract: ['metadata'] }).tasks.length, 0);
   assert.equal(normalizeJobOptions({ tasks: [] }).tasks.length, 0);
   const job = normalizeJobOptions({ urls: ['https://example.test/'], extract: [...EXTRACTION_TYPES] });
-  assert.equal(job.tasks.length, 18);
+  assert.equal(job.tasks.length, 19);
   assert.deepEqual(job.tasks.map(task => task.extractionType), [...EXTRACTION_TYPES]);
 });
 

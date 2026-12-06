@@ -5,7 +5,7 @@ const pkg = require('../package.json');
 const { listItems, listCaptureOptions } = require('./list');
 const { prepareOutput, saveOutput } = require('./output');
 const { historyFile, readHistory, recordHistory, historyItems } = require('./history');
-const types = ['text','html','favicon','images','videos','avatar','selector','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'];
+const types = ['text','html','favicon','images','videos','posts','avatar','selector','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'];
 const HELP = `Fetchary ${pkg.version} — Extract what matters.
 
 Usage: fetchary extract <type> <url> [options]
@@ -24,6 +24,7 @@ Types:
   favicon          Highest-resolution accessible icon URL or bytes
   images           Referenced image URLs and metadata
   videos           Video files, streams and linked or embedded videos
+  posts            Threads posts found on the supplied page
   avatar           A public social profile's avatar URL
   selector         Elements matching a CSS selector
   social-links     Public social URLs linked by a webpage
@@ -117,6 +118,7 @@ Examples:
   fetchary history
   fetchary extract documents https://example.com --list
   fetchary extract videos https://example.com --list
+  fetchary extract posts https://www.threads.com/@example --list
   fetchary extract price https://example.com/product --json
   fetchary extract metadata https://example.com
   fetchary extract structured-data https://example.com
@@ -237,7 +239,7 @@ async function execute(argv, io, state) {
     if (options.file !== undefined) invalid('--file is only supported for profiles create/edit');
     if (options.profile !== undefined && options.profiles !== undefined) invalid('--profile conflicts with --profiles; select a fixed profile or an ordered pool');
     if (options.profile !== undefined && options['profile-rotation'] !== undefined && options['profile-rotation'] !== 'off') invalid('--profile disables rotation; remove --profile-rotation or use off');
-    for (const [key, allowed] of Object.entries({ binary:['favicon'], details:['emails','telephone'], deobfuscate:['emails'], 'no-stylesheets':['images'], country:['price'], language:['price'], domain:[], 'product-selector':['price'], 'price-selector':['price'], selector:['selector'], all:['selector','favicon'], attribute:['selector'], format:['selector'], platform:['social-links'], 'default-country':['telephone','analyse'], youtube:['social-links'], follower:['social-insights'], posts:['social-insights'], 'exclude-metadata':['images'], source:['images'], duplicates:['images'], 'include-selector':['text','html','emails','telephone','links','documents','videos'], 'ignore-selector':['text','html','emails','telephone','links','documents','videos'], text:['text','html'] })) {
+    for (const [key, allowed] of Object.entries({ binary:['favicon'], details:['emails','telephone'], deobfuscate:['emails'], 'no-stylesheets':['images'], country:['price'], language:['price'], domain:[], 'product-selector':['price'], 'price-selector':['price'], selector:['selector'], all:['selector','favicon'], attribute:['selector'], format:['selector'], platform:['social-links'], 'default-country':['telephone','analyse'], youtube:['social-links'], follower:['social-insights'], posts:['social-insights'], 'exclude-metadata':['images'], source:['images'], duplicates:['images'], 'include-selector':['text','html','emails','telephone','links','documents','videos','posts'], 'ignore-selector':['text','html','emails','telephone','links','documents','videos','posts'], text:['text','html'] })) {
       if (Object.hasOwn(options, key) && !allowed.includes(type)) invalid(`--${key} is not supported for ${type}`);
     }
     if (options.text && type !== 'text') invalid('--text conflicts with the selected extraction type');
@@ -278,7 +280,7 @@ async function execute(argv, io, state) {
     }
     else if (options.binary) stdout.write(result.data);
     else if (list) { const items = listItems(result, settings); if (items.length) stdout.write(`${items.join('\n')}\n`); }
-    else if (options.json || type === 'analyse' || ['images','videos','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'].includes(type)) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    else if (options.json || type === 'analyse' || ['images','videos','posts','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'].includes(type)) stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     else if (type === 'favicon' || type === 'avatar') stdout.write(`${result.image.url}\n`);
     else stdout.write(result.content);
     if (result.consent?.detected && result.consent.status !== 'handled') {

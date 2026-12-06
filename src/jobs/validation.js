@@ -6,7 +6,7 @@ const { validateUrl } = require('../utils/url');
 const { mergeOptions } = require('../utils/domain-options');
 const { snapshot } = require('./snapshot');
 
-const EXTRACTION_TYPES = Object.freeze(['text', 'html', 'favicon', 'images', 'videos', 'avatar', 'selector',
+const EXTRACTION_TYPES = Object.freeze(['text', 'html', 'favicon', 'images', 'videos', 'posts', 'avatar', 'selector',
   'social-links', 'social-insights', 'emails', 'telephone', 'links', 'documents', 'metadata', 'structured-data',
   'tracker-intelligence', 'price', 'analyse']);
 const MAX_TASKS = 100_000;

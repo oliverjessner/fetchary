@@ -27,6 +27,7 @@ const contacts = require('./contacts');
 const { pageLinks, sitemapLinks } = require('./links');
 const { documentLinks } = require('./documents');
 const { videoLinks } = require('./videos');
+const { postLinks } = require('./posts');
 const { pageMetadata: extractPageMetadata } = require('./metadata');
 const { structuredData } = require('./structured-data');
 const { trackerIntelligence } = require('./tracker-intelligence');
@@ -39,7 +40,7 @@ const clientCache = Symbol('captureCache');
 const analysisSession = Symbol('analysisSession');
 const sessionCookies = Symbol('sessionCookies');
 const resolvedRequestProfile = Symbol('resolvedRequestProfile');
-const types = ['text','html','favicon','images','videos','avatar','selector','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'];
+const types = ['text','html','favicon','images','videos','posts','avatar','selector','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'];
 
 function validateOptionsObject(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new FetcharyValidationError('options must be an object');
@@ -161,7 +162,7 @@ function fallbackNeeded(page, result, type, settings) {
   }
   if (type === 'social-insights') return ['unavailable','partial'].includes(result.data.status) && scripts;
   if (type === 'selector') return !result.data.matched && scripts;
-  if (['images','videos','social-links','emails','telephone','links','documents'].includes(type)) return result.data.length === 0 && scripts;
+  if (['images','videos','posts','social-links','emails','telephone','links','documents'].includes(type)) return result.data.length === 0 && scripts;
   const document = pageDocument(page);
   const text = htmlToText((document.body || document).toString());
   return scripts && (!text || /id=["'](?:root|app|__next)["']/i.test(html) && text.length < 40);
@@ -439,20 +440,24 @@ function extractLinkCollection(url, options, type) {
   extractionOptions(options);
   const includeSelectors = validateSelectors(options.includeSelectors ?? [], 'include');
   const ignoreSelectors = validateSelectors(options.ignoreSelectors ?? [], 'ignore');
-  return withCapture(url, options, type, page => {
-    const filters = { includeSelectors, ignoreSelectors, maxResponseBytes: options.maxResponseBytes };
+  return withCapture(url, options, type, (page, settings) => {
+    const filters = { includeSelectors, ignoreSelectors, maxResponseBytes: options.maxResponseBytes,
+      ...(type === 'posts' ? { requestedUrl: page.requestedUrl, maxResponseBytes: settings.maxResponseBytes } : {}) };
     if (type === 'links') {
       const sitemap = sitemapLinks(pageHtml(page), pageMetadata(page).finalUrl, filters);
       if (sitemap !== null) return { data: sitemap, links: sitemap };
     }
-    const method = { links: pageLinks, documents: documentLinks, videos: videoLinks }[type];
-    const data = type !== 'videos' || shouldRender(page.contentType) ? method(pageDocument(page), pageMetadata(page).finalUrl, filters) : [];
+    const method = { links: pageLinks, documents: documentLinks, videos: videoLinks, posts: postLinks }[type];
+    const canExtract = (!['videos', 'posts'].includes(type) || shouldRender(page.contentType))
+      && (type !== 'posts' || !accessStatus(page));
+    const data = canExtract ? method(pageDocument(page), pageMetadata(page).finalUrl, filters) : [];
     return { data, [type]: data };
   });
 }
 async function extractLinks(url, options = {}) { return extractLinkCollection(url, options, 'links'); }
 async function extractDocuments(url, options = {}) { return extractLinkCollection(url, options, 'documents'); }
 async function extractVideos(url, options = {}) { return extractLinkCollection(url, options, 'videos'); }
+async function extractPosts(url, options = {}) { return extractLinkCollection(url, options, 'posts'); }
 
 async function extractImages(url, options = {}) {
   return withCapture(url, options, 'images', async (page, settings) => {
@@ -537,7 +542,7 @@ async function extract(url, options = {}) {
   extractionOptions(options);
   const type = options.type ?? (options.format === 'text' ? 'text' : 'html');
   if (options.format !== undefined && !['text','html'].includes(options.format)) throw new FetcharyValidationError('format must be text or html');
-  const methods = { text: extractText, html: extractHtml, favicon: extractFavicon, images: extractImages, videos: extractVideos, avatar: extractSocialAvatar,
+  const methods = { text: extractText, html: extractHtml, favicon: extractFavicon, images: extractImages, videos: extractVideos, posts: extractPosts, avatar: extractSocialAvatar,
     selector: extractSelector, 'social-links': extractSocialLinks, 'social-insights': extractSocialInsights, emails: extractEmails, telephone: extractTelephone, links: extractLinks, documents: extractDocuments, metadata: extractMetadata, 'structured-data': extractStructuredData, 'tracker-intelligence': extractTrackerIntelligence, price:extractPrice };
   if (!types.includes(type)) throw new FetcharyValidationError(`unknown extraction type: ${type}`);
   return methods[type](url, options);
@@ -584,11 +589,11 @@ function createExtractor(options = {}) {
   };
   const configured = (url, overrides) => { validateOptionsObject(overrides); return { ...optionsForDomain(url, defaults, overrides),
     [clientCache]: cache, [profileManagerOption]: manager }; };
-  for (const [name, method] of Object.entries({ analyse, extract, extractText, extractHtml, extractFavicon, extractImages, extractVideos, extractSocialLinks, extractSocialAvatar, extractProfilePicture, extractSocialInsights, extractEmails, extractTelephone, extractLinks, extractDocuments, extractMetadata, extractStructuredData, extractTrackerIntelligence, extractPrice })) client[name] = async (url, overrides = {}) => method(url, configured(url, overrides));
+  for (const [name, method] of Object.entries({ analyse, extract, extractText, extractHtml, extractFavicon, extractImages, extractVideos, extractPosts, extractSocialLinks, extractSocialAvatar, extractProfilePicture, extractSocialInsights, extractEmails, extractTelephone, extractLinks, extractDocuments, extractMetadata, extractStructuredData, extractTrackerIntelligence, extractPrice })) client[name] = async (url, overrides = {}) => method(url, configured(url, overrides));
   client.extractSelector = async (url, selectorOrOptions = {}, overrides = {}) => typeof selectorOrOptions === 'string'
     ? extractSelector(url, { ...configured(url, overrides), selector: selectorOrOptions })
     : extractSelector(url, configured(url, selectorOrOptions));
   return client;
 }
-module.exports = { analyse, extract, extractText, extractHtml, extractFavicon, extractImages, extractVideos, extractSelector, extractSocialLinks, extractEmails, extractTelephone, extractLinks, extractDocuments, extractMetadata, extractStructuredData, extractTrackerIntelligence, extractPrice,
+module.exports = { analyse, extract, extractText, extractHtml, extractFavicon, extractImages, extractVideos, extractPosts, extractSelector, extractSocialLinks, extractEmails, extractTelephone, extractLinks, extractDocuments, extractMetadata, extractStructuredData, extractTrackerIntelligence, extractPrice,
   extractSocialAvatar, extractProfilePicture, extractSocialInsights, createExtractor, clearCache };

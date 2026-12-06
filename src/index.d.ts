@@ -25,7 +25,7 @@ type CountryCode =
   | 'UY' | 'UZ' | 'VA' | 'VC' | 'VE' | 'VG' | 'VI' | 'VN' | 'VU' | 'WF' | 'WS' | 'XK'
   | 'YE' | 'YT' | 'ZA' | 'ZM' | 'ZW';
 
-export type ExtractionType = 'text' | 'html' | 'favicon' | 'images' | 'videos' | 'avatar' | 'selector' | 'social-links' | 'social-insights' | 'emails' | 'telephone' | 'links' | 'documents' | 'metadata' | 'structured-data' | 'tracker-intelligence' | 'price';
+export type ExtractionType = 'text' | 'html' | 'favicon' | 'images' | 'videos' | 'posts' | 'avatar' | 'selector' | 'social-links' | 'social-insights' | 'emails' | 'telephone' | 'links' | 'documents' | 'metadata' | 'structured-data' | 'tracker-intelligence' | 'price';
 export type CaptureMode = 'auto' | 'http' | 'browser';
 export type BuiltInProfileId = 'notebook-1' | 'notebook-2' | 'notebook-3' | 'desktop-1' | 'desktop-2' | 'desktop-3' | 'mobile-1' | 'mobile-2' | 'mobile-3' | 'tablet-1' | 'tablet-2' | 'tablet-3' | 'fetchary-native';
 export type ProfileCategory = 'notebook' | 'desktop' | 'mobile' | 'tablet' | 'native' | 'custom';
@@ -183,6 +183,16 @@ export type VideoLink = {
   postUrl?: string;
 };
 export type VideosResult = ExtractionResult<VideoLink[], 'videos'> & { videos: VideoLink[] };
+/** A Threads post discovered in the captured page; unavailable metadata stays null. */
+export type ExtractedPost = {
+  url: string; rawUrl: string; platform: 'threads'; id: string;
+  /** Lowercase Threads username without the leading @. */
+  author: string | null;
+  text: string | null; publishedAt: string | null;
+  media: Array<{ type: 'image' | 'video'; url: string }>;
+  source: 'link' | 'embedded-json' | 'json-ld';
+};
+export type PostsResult = ExtractionResult<ExtractedPost[], 'posts'> & { posts: ExtractedPost[] };
 export type MetadataPerson = { name: string | null; url: string | null };
 export type MetadataEvidence = { value: string; raw: string; source: 'html' | 'meta' | 'json-ld' | 'microdata'; field: string };
 export type MetadataField = 'title' | 'description' | 'publishedAt' | 'modifiedAt';
@@ -243,8 +253,8 @@ export type SocialInsightsData = {
   unavailable: Partial<Record<Metric, string>>;
 };
 export type SocialInsightsResult = ExtractionResult<SocialInsightsData, 'social-insights'> & { vendor: Platform | null; followers: number | null };
-export type ResultMap = { text: ContentResult<'text'>; html: ContentResult<'html'>; favicon: FaviconResult<boolean> | FaviconsResult; images: ImagesResult; videos: VideosResult; avatar: ProfilePictureResult; selector: SelectorResult; 'social-links': SocialLinksResult; 'social-insights': SocialInsightsResult; emails: EmailsResult<boolean>; telephone: TelephoneResult<boolean>; links: LinksResult; documents: DocumentsResult; metadata: MetadataResult; 'structured-data': StructuredDataResult; 'tracker-intelligence': TrackerIntelligenceResult; price: PriceResult };
-export type OptionsMap = { text: ContentOptions; html: ContentOptions; favicon: FaviconOptions; images: ImagesOptions; videos: LinksOptions; avatar: ExtractionOptions; selector: SelectorOptions; 'social-links': SocialLinksOptions; 'social-insights': ExtractionOptions; emails: EmailOptions; telephone: TelephoneOptions; links: LinksOptions; documents: LinksOptions; metadata: ExtractionOptions; 'structured-data': ExtractionOptions; 'tracker-intelligence': ExtractionOptions; price: PriceOptions };
+export type ResultMap = { text: ContentResult<'text'>; html: ContentResult<'html'>; favicon: FaviconResult<boolean> | FaviconsResult; images: ImagesResult; videos: VideosResult; posts: PostsResult; avatar: ProfilePictureResult; selector: SelectorResult; 'social-links': SocialLinksResult; 'social-insights': SocialInsightsResult; emails: EmailsResult<boolean>; telephone: TelephoneResult<boolean>; links: LinksResult; documents: DocumentsResult; metadata: MetadataResult; 'structured-data': StructuredDataResult; 'tracker-intelligence': TrackerIntelligenceResult; price: PriceResult };
+export type OptionsMap = { text: ContentOptions; html: ContentOptions; favicon: FaviconOptions; images: ImagesOptions; videos: LinksOptions; posts: LinksOptions; avatar: ExtractionOptions; selector: SelectorOptions; 'social-links': SocialLinksOptions; 'social-insights': ExtractionOptions; emails: EmailOptions; telephone: TelephoneOptions; links: LinksOptions; documents: LinksOptions; metadata: ExtractionOptions; 'structured-data': ExtractionOptions; 'tracker-intelligence': ExtractionOptions; price: PriceOptions };
 export type AnalysisType = 'favicon' | 'links' | 'social-links' | 'emails' | 'telephone' | 'images' | 'documents' | 'structured-data' | 'metadata' | 'tracker-intelligence' | 'price';
 export type AnalysisOptions = ExtractionOptions & { defaultCountry?: CountryCode };
 export type AnalysisResults = { [K in AnalysisType]: (K extends 'favicon' ? FaviconResult : K extends 'emails' ? EmailsResult : K extends 'telephone' ? TelephoneResult : ResultMap[K]) | null };
@@ -268,6 +278,7 @@ export declare function extractHtml(url: string, options?: ContentOptions): Prom
 export declare function extractLinks(url: string, options?: LinksOptions): Promise<LinksResult>;
 export declare function extractDocuments(url: string, options?: LinksOptions): Promise<DocumentsResult>;
 export declare function extractVideos(url: string, options?: LinksOptions): Promise<VideosResult>;
+export declare function extractPosts(url: string, options?: LinksOptions): Promise<PostsResult>;
 export declare function extractPrice(url: string, options?: PriceOptions): Promise<PriceResult>;
 export declare function extractMetadata(url: string, options?: ExtractionOptions): Promise<MetadataResult>;
 export declare function extractTrackerIntelligence(url: string, options?: ExtractionOptions): Promise<TrackerIntelligenceResult>;
@@ -436,7 +447,7 @@ export type Extractor = {
   removeJob(jobId: JobId): boolean;
   /** Remove all retained terminal jobs, returning the number removed. */
   clearJobs(): number;
-  analyse: typeof analyse; extract: typeof extract; extractText: typeof extractText; extractHtml: typeof extractHtml; extractLinks: typeof extractLinks; extractDocuments: typeof extractDocuments; extractVideos: typeof extractVideos; extractPrice: typeof extractPrice; extractMetadata: typeof extractMetadata; extractStructuredData: typeof extractStructuredData; extractTrackerIntelligence: typeof extractTrackerIntelligence; extractEmails: typeof extractEmails; extractTelephone: typeof extractTelephone; extractFavicon: typeof extractFavicon; extractImages: typeof extractImages; extractSelector: typeof extractSelector; extractSocialLinks: typeof extractSocialLinks; extractSocialInsights: typeof extractSocialInsights; extractSocialAvatar: typeof extractSocialAvatar; extractProfilePicture: typeof extractProfilePicture; clearCache(): void;
+  analyse: typeof analyse; extract: typeof extract; extractText: typeof extractText; extractHtml: typeof extractHtml; extractLinks: typeof extractLinks; extractDocuments: typeof extractDocuments; extractVideos: typeof extractVideos; extractPosts: typeof extractPosts; extractPrice: typeof extractPrice; extractMetadata: typeof extractMetadata; extractStructuredData: typeof extractStructuredData; extractTrackerIntelligence: typeof extractTrackerIntelligence; extractEmails: typeof extractEmails; extractTelephone: typeof extractTelephone; extractFavicon: typeof extractFavicon; extractImages: typeof extractImages; extractSelector: typeof extractSelector; extractSocialLinks: typeof extractSocialLinks; extractSocialInsights: typeof extractSocialInsights; extractSocialAvatar: typeof extractSocialAvatar; extractProfilePicture: typeof extractProfilePicture; clearCache(): void;
 };
 export declare function createExtractor(options?: ExtractorOptions): Extractor;
 export declare function clearCache(): void;

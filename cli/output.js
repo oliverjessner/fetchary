@@ -25,7 +25,7 @@ function extension(state) {
   if (command === 'profiles' && ['show', 'export'].includes(state.profileAction)) return 'json';
   if (type === 'favicon' && options.all) return 'txt';
   if (options.list || options['urls-only']) return 'txt';
-  if (type === 'analyse' || ['images','videos','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'].includes(type)) return 'json';
+  if (type === 'analyse' || ['images','videos','posts','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'].includes(type)) return 'json';
   return type === 'html' || type === 'selector' && options.format === 'html' ? 'html' : 'txt';
 }
 async function saveOutput(plan, body, state) {

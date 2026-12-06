@@ -1,0 +1,48 @@
+<!doctype html><html><head><title>Example on Threads</title></head><body>
+<!-- Authored reduced Relay fixtures; these values do not claim a live Threads capture. -->
+<script type="application/json" data-sjs>
+{
+  "require": [["RelayPrefetchedStreamCache", "next", [], [{
+    "__bbox": {"result": {"data": {
+      "mediaData": {"edges": [
+        {"node": {"__typename": "XDTThread", "thread_items": [{"post": {
+          "code": "AbC9", "user": {"username": "Example"},
+          "caption": {"text": "A short post.\nWith a second line."}, "taken_at": 1704067200,
+          "image_versions2": {"candidates": [
+            {"url": "https://media.example.test/small.jpg", "width": 100, "height": 100},
+            {"url": "https://media.example.test/photo.jpg", "width": 1200, "height": 800}
+          ]},
+          "text_post_app_info": {"share_info": {"quoted_post": {
+            "code": "QuotedOther", "user": {"username": "Other"}, "caption": {"text": "A different author's quote."}
+          }}}
+        }}]}},
+        {"node": {"thread_items": [{"post": {
+          "code": "Photos_2", "user": {"username": "example"}, "caption": {"text": "A carousel."},
+          "carousel_media": [
+            {"image_versions2": {"candidates": [{"url": "https://media.example.test/gallery.jpg"}]}},
+            {"video_versions": [{"url": "https://media.example.test/clip.mp4", "width": 1920, "height": 1080}],
+             "image_versions2": {"candidates": [{"url": "https://media.example.test/preview.jpg"}]}}
+          ]
+        }}]}},
+        {"node": {"thread_items": [{"post": {
+          "code": "abc9", "user": {"username": "example"}, "caption": {"text": "Shortcodes keep their case."}
+        }}]}},
+        {"node": {"thread_items": [{"post": {
+          "code": "OtherPost", "user": {"username": "other"}, "caption": {"text": "Not this profile's post."}
+        }}]}}
+      ]},
+      "relatedPosts": {"thread_items": [{"post": {
+        "code": "SameAuthorRecommendation", "user": {"username": "example"}, "caption": {"text": "A recommendation."}
+      }}]},
+      "direct_replies": {"thread_items": [{"post": {
+        "code": "SameAuthorReply", "user": {"username": "example"}, "caption": {"text": "A separately loaded reply."}
+      }}]},
+      "quoted_post": {"thread_items": [{"post": {
+        "code": "SameAuthorQuote", "user": {"username": "example"}
+      }}]},
+      "unrelated": {"code": "NotAThreadItem", "user": {"username": "example"}}
+    }}}
+  }]]]
+}
+</script>
+</body></html>

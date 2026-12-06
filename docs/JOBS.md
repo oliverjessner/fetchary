@@ -66,7 +66,7 @@ settings, duplicate extraction types and ambiguous combinations fail with
 extractor still runs through that existing API; failures such as a missing
 selector or an unknown stored profile can become `taskFailed` events at execution.
 
-Supported extraction types are `text`, `html`, `favicon`, `images`, `videos`,
+Supported extraction types are `text`, `html`, `favicon`, `images`, `videos`, `posts`,
 `avatar`, `selector`, `social-links`, `social-insights`, `emails`, `telephone`,
 `links`, `documents`, `metadata`, `structured-data`, `tracker-intelligence`,
 `price` and `analyse`. Extraction-specific options retain their existing rules:

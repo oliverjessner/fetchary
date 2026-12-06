@@ -59,6 +59,12 @@ fetchary extract text https://oliverjessner.at
 fetchary extract links https://oliverjessner.at/sitemap.xml --list
 ```
 
+Find the Threads posts available on a profile page:
+
+```bash
+fetchary extract posts https://www.threads.com/@oliverjessner --list
+```
+
 See the [CLI documentation](docs/CLI.md) for all commands and options.
 
 Fetchary automatically cycles through notebook, desktop, mobile and tablet

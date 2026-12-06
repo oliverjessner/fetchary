@@ -489,6 +489,7 @@ matching embedded `t3` post records are supported, with hidden scores left
 | `favicon` | `extractFavicon(url, options?)` | Selected image; checked image list with `all: true`; Buffer with `binary: true` |
 | `images` | `extractImages(url, options?)` | Array of image references |
 | `videos` | `extractVideos(url, options?)` | Array of video references |
+| `posts` | `extractPosts(url, options?)` | Threads posts with available metadata |
 | `avatar` | `extractSocialAvatar(url, options?)` | Platform, profile, selected image |
 | `selector` | `extractSelector(url, { selector, ...options })` | Match state and values |
 | `social-links` | `extractSocialLinks(url, options?)` | Array of social links |
@@ -1210,6 +1211,64 @@ existing capture cache, limits, cancellation and HTTP/browser fallback rules.
 See the [video CLI reference](CLI.md#videos) for sources, supported extensions,
 scope rules, list output and discovery limits.
 
+`extractPosts(url, options?)` discovers Threads posts from a captured profile,
+post page or a page linking to Threads. It is also available as
+`extract(url, { type: 'posts' })`, `client.extractPosts()` and the `posts` job
+extraction type. It uses `LinksOptions`, including `includeSelectors` and
+`ignoreSelectors`, and the ordinary HTTP/browser, cache, authentication and
+cancellation settings. `analyse()` keeps its existing sections.
+
+```js
+const { extractPosts } = require('fetchary');
+
+async function main() {
+    const result = await extractPosts('https://www.threads.com/@oliverjessner');
+    for (const post of result.data) {
+        console.log(post.url, post.publishedAt, post.text);
+    }
+}
+main().catch(console.error);
+```
+
+The result has `type: 'posts'`, an `ExtractedPost[]` in `data`, and the same array
+in `posts`. Records contain:
+
+```ts
+type ExtractedPost = {
+    url: string; rawUrl: string; platform: 'threads'; id: string;
+    author: string | null;
+    text: string | null; publishedAt: string | null;
+    media: Array<{ type: 'image' | 'video'; url: string }>;
+    source: 'link' | 'embedded-json' | 'json-ld';
+};
+type PostsResult = ExtractionResult<ExtractedPost[], 'posts'> & { posts: ExtractedPost[] };
+```
+
+`author` is the lowercase username without `@`, and `id` is the case-sensitive shortcode.
+Permalinks from threads.net and threads.com normalize to
+`https://www.threads.com/@username/post/SHORTCODE`. The original declared link
+is retained in `rawUrl`; code-only embedded posts use their constructed permalink.
+`publishedAt` is a normalized ISO timestamp only when an absolute publication
+date is available. Unavailable text and dates stay `null`; unavailable media is
+`[]`. Media URLs are references, not verified or downloaded files.
+
+The extractor reads links, explicit embedded `thread_items[].post` records and
+matching post JSON-LD. It scopes profile results to that username and direct-post
+results to the requested author and shortcode, including across redirects.
+Known recommendation, quoted-post and reply branches are excluded. Explicit
+per-post DOM containers can supply metadata when their identity is unambiguous.
+References to the same author and shortcode merge missing metadata and media
+while preserving first-discovery order and the first reference's `source`.
+Include/ignore selectors also scope script blocks; scripts outside the selection
+cannot supply metadata. Unsupported/non-HTML pages and recognized login or
+challenge pages return empty arrays. Transport errors still reject normally.
+
+It does not scroll, paginate, request individual posts, sort or limit results.
+An empty scripted result can trigger the existing single `auto` browser fallback.
+Sorting and selecting the latest posts belongs in the calling application;
+the captured page may contain only part of a profile's history. See the
+[posts CLI reference](CLI.md#posts) for output and discovery limits.
+
 `emails` and `telephone` accept `includeSelectors` and `ignoreSelectors` with the
 same selection rules as text/HTML. They inspect contact links, page text,
 microdata, and JSON-LD contact fields. `telephone` additionally accepts
@@ -1382,7 +1441,7 @@ type ExtractionMetadata = {
     rawFinalUrl: string;
     capturedAt: string | null;
     extractedAt: string;
-    type: 'text' | 'html' | 'favicon' | 'images' | 'videos' | 'avatar'
+    type: 'text' | 'html' | 'favicon' | 'images' | 'videos' | 'posts' | 'avatar'
         | 'selector' | 'social-links' | 'social-insights' | 'emails' | 'telephone'
         | 'links' | 'documents' | 'metadata' | 'structured-data' | 'tracker-intelligence' | 'price';
     captureMode: 'http' | 'browser';
@@ -1418,6 +1477,9 @@ data: ExtractedLink[] | DocumentLink[];
 
 // videos (type detailed above)
 data: VideoLink[];
+
+// posts (type detailed above)
+data: ExtractedPost[];
 
 // metadata / structured-data (types detailed below)
 data: PageMetadata | StructuredData;

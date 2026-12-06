@@ -37,7 +37,7 @@ function listItems(result, options = {}) {
     case 'analyse': return [...new Set(Object.values(result.results).flatMap(section => section ? listItems(section) : []))];
     case 'text': case 'html': return pageUrls(result, options);
     case 'images': case 'social-links': return result.data.map(item => item.url);
-    case 'links': case 'documents': case 'videos': return [...new Set(result.data.map(item => item.url))];
+    case 'links': case 'documents': case 'videos': case 'posts': return [...new Set(result.data.map(item => item.url))];
     case 'emails': case 'telephone': return result.data.map(item => typeof item === 'string' ? item : item.value);
     case 'metadata': return ['title','description','canonical','language','publishedAt','modifiedAt'].map(name => result.data[name]).filter(value => typeof value === 'string');
     case 'price': return result.data.candidates.map(candidate => [candidate.amount,candidate.currency || '-',candidate.role,

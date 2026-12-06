@@ -423,6 +423,7 @@ their existing rendering behavior. Analysis does not persist its results.
 | `favicon`         | `fetchary extract favicon https://example.com`                      | Selected image URL |
 | `images`          | `fetchary extract images https://example.com`                       | JSON result        |
 | `videos`          | `fetchary extract videos https://example.com`                       | JSON result        |
+| `posts`           | `fetchary extract posts https://www.threads.com/@oliverjessner`       | JSON result        |
 | `avatar`          | `fetchary extract avatar https://github.com/oliverjessner`          | Selected image URL |
 | `selector`        | `fetchary extract selector https://example.com --selector h1`       | Selected text      |
 | `social-links`    | `fetchary extract social-links https://example.com`                 | JSON result        |
@@ -467,6 +468,7 @@ fetchary extract selector https://example.com --selector a --attribute href --li
 | `emails` | Found email addresses; `--details` still prints only normalized values |
 | `telephone` | Found phone numbers in international form, retaining extensions; `--details` still prints only normalized values |
 | `links`, `documents`, `videos` | Unique discovered URLs in first-occurrence order; JSON retains every occurrence |
+| `posts` | Unique Threads post URLs in discovery order; JSON includes available post metadata |
 | `metadata` | Present values in title, description, canonical, language, publishedAt, modifiedAt order; nulls omitted |
 | `structured-data` | One compact JSON object per line, JSON-LD first and Microdata items second |
 | `price` | One tab-separated candidate per line: amount, currency (or `-`), role, JSON evidence array |
@@ -502,7 +504,7 @@ file downloader.
 first match per selector in page order; overlapping subtrees appear once. Ignores
 remove every matching element, including selected roots and ancestors. Missing
 include matches return empty content. These options apply to `text`, `html`,
-`emails`, `telephone`, `links`, `documents`, and `videos`.
+`emails`, `telephone`, `links`, `documents`, `videos`, and `posts`.
 
 ### Videos
 
@@ -555,6 +557,51 @@ The extractor does not request discovered targets, inspect media bytes, crawl,
 scroll or paginate. Ordinary browser capture can load page resources. `auto`
 renders once when a scripted page has no discovered videos; use `http` to avoid
 rendering, or `browser` to inspect JavaScript content even when HTTP found videos.
+
+### Posts
+
+```bash
+fetchary extract posts https://www.threads.com/@oliverjessner
+fetchary extract posts https://www.threads.com/@oliverjessner --list
+fetchary extract posts https://www.threads.com/@oliverjessner --mode browser --wait-after-load 500ms
+fetchary extract posts https://example.com --include-selector main --ignore-selector footer --list
+```
+
+`posts` currently discovers Threads posts only. It reads matching post links,
+embedded thread items and post JSON-LD from the captured page. Both threads.com
+and threads.net links are accepted and normalized to
+`https://www.threads.com/@username/post/SHORTCODE`, retaining shortcode case.
+Profile URLs return posts belonging to that username; a direct post URL selects
+that author and shortcode. Generic pages can supply Threads post references too.
+
+Default output and `--json` contain `data` and the convenience alias `posts`.
+Each record has `url`, `rawUrl`, `platform`, `id`, `author`, `text`, `publishedAt`,
+`media`, and `source`. The author is a lowercase username without `@`; missing text or a
+reliable date stays `null`. Dates are normalized to ISO timestamps. Media entries
+contain `type` (`image` or `video`) and `url`; unavailable media is an empty array.
+`source` is `link`, `embedded-json` or `json-ld`.
+
+References to the same author and shortcode are merged in first-discovery order,
+filling missing metadata and combining media. `--list` and `--urls-only` print
+one canonical post URL per line. `--json` takes precedence over list flags;
+`--quiet` suppresses successful output. Empty discoveries succeed with empty
+arrays or no list output. `--filepath` saves JSON by default or text in list mode.
+The existing `social-insights --posts` flag still selects the post count.
+
+Include/ignore selectors scope source links and script blocks using the same
+rules as `videos`. Embedded data outside an included subtree cannot supply posts
+or enrich its records. Known recommendation, quoted-post and reply branches are
+excluded; unrelated authors and mismatched post identities are ignored.
+Non-HTML responses and recognized login/challenge pages produce empty arrays.
+HTTP and browser transport failures retain their usual errors and exit codes.
+Malformed JSON is skipped. Embedded traversal is limited to 10,000 objects/thread
+items and 64 nesting levels per snapshot, with up to 64 media references per post.
+
+The extractor reads the supplied snapshot without fetching each post or media
+target. It does not scroll, paginate, sort, or select the latest post. `auto`
+renders once when a scripted page has no discovered posts; `browser` explicitly
+reads the rendered page, even if HTTP already supplied links. A returned list
+does not guarantee that the profile's entire history or newest post was loaded.
 
 ### Tracker intelligence
 
