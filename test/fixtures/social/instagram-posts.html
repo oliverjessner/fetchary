@@ -1,0 +1,22 @@
+<!doctype html><html><head><title>Example on Instagram</title></head><body>
+<!-- Authored reduced profile payload; values are not a live Instagram capture. -->
+<script type="application/json">
+{
+  "graphql": {"user": {"username": "Example", "edge_owner_to_timeline_media": {"edges": [
+    {"node": {"__typename": "GraphImage", "shortcode": "AbC9", "owner": {"username": "Example"},
+      "edge_media_to_caption": {"edges": [{"node": {"text": "A profile photo.\nWith another line."}}]},
+      "taken_at_timestamp": 1704067200, "display_url": "https://media.example.test/photo.jpg"}},
+    {"node": {"__typename": "GraphSidecar", "shortcode": "Gallery_2", "owner": {"username": "example"},
+      "edge_sidecar_to_children": {"edges": [
+        {"node": {"shortcode": "NotASeparatePost", "display_url": "https://media.example.test/gallery.jpg"}},
+        {"node": {"is_video": true, "video_url": "https://media.example.test/clip.mp4", "display_url": "https://media.example.test/poster.jpg"}}
+      ]}}},
+    {"node": {"__typename": "GraphImage", "shortcode": "NoOwner", "display_url": "https://media.example.test/no-owner.jpg"}},
+    {"node": {"shortcode": "WrongAuthor", "owner": {"username": "other"}, "display_url": "https://media.example.test/other.jpg"}}
+  ]}}},
+  "recommendations": {"graphql": {"user": {"username": "example", "edge_owner_to_timeline_media": {"edges": [
+    {"node": {"shortcode": "SameAuthorRecommendation", "owner": {"username": "example"}}}
+  ]}}}}
+}
+</script>
+</body></html>

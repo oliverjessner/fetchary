@@ -1,0 +1,306 @@
+'use strict';
+
+const { httpUrl, documentBase } = require('../images');
+const { htmlToText } = require('../../utils/html');
+const { classifyUrl, platformFor } = require('../../utils/social');
+const { isVisible } = require('../../metrics/insights');
+
+const platforms = ['threads', 'x', 'instagram', 'tiktok', 'linkedin'];
+const containerSelector = 'article, [role="article"], [data-post-id], [data-testid="tweet"], [data-e2e="user-post-item"], [data-e2e="browse-video"], .feed-shared-update-v2, .occludable-update, [data-urn^="urn:li:activity:"], [data-urn^="urn:li:ugcPost:"]';
+const quotedSelector = 'blockquote, [data-quoted-post], [data-reposted-post], [data-recommended-post], [data-testid="quoteTweet"], [data-testid="quotedTweet"], .feed-shared-update-v2__reshared-content, .update-components-reshared-content';
+const skippedBranches = new Set(['relatedposts', 'related_posts', 'recommendation', 'recommendations',
+  'suggestedposts', 'suggested_posts', 'direct_replies', 'directreplies', 'quoted', 'quoted_post',
+  'quotedpost', 'reposted', 'reposted_post', 'repostedpost', 'replies']);
+const text = value => typeof value === 'string' ? value.trim() || null : null;
+
+function profileAuthor(platform, value, base) {
+  if (typeof value !== 'string' || !value) return null;
+  if (platform === 'linkedin' && /^(?:in|company|school|showcase)\/[\w%-]+$/i.test(value)) return value.toLowerCase();
+  if (!value.includes('/') && !value.includes(':')) {
+    const handle = value.replace(/^@/, '');
+    return platform !== 'linkedin' && (platform === 'x' ? /^\w+$/ : /^[A-Za-z0-9._]+$/).test(handle) ? handle.toLowerCase() : null;
+  }
+  const resolved = httpUrl(value, base);
+  if (!resolved || platformFor(resolved) !== platform) return null;
+  const path = new URL(resolved).pathname.replace(/\/+$/, '');
+  let match;
+  if (platform === 'linkedin') match = path.match(/^\/(in|company|school|showcase)\/([^/]+)(?:\/(?:about|life|people|posts|recent-activity)(?:\/all)?)?$/i);
+  else if (platform === 'threads' || platform === 'tiktok') match = path.match(/^\/@([A-Za-z0-9._]+)$/);
+  else if (platform === 'instagram') match = path.match(/^\/([A-Za-z0-9._]+)(?:\/(?:reels|tagged))?$/);
+  else if (platform === 'x') match = path.match(/^\/(\w+)(?:\/(?:media|with_replies))?$/);
+  if (!match) return null;
+  if (platform === 'linkedin') return `${match[1]}/${match[2]}`.toLowerCase();
+  const classified = classifyUrl(`${new URL(resolved).origin}/${platform === 'threads' || platform === 'tiktok' ? '@' : ''}${match[1]}`);
+  return classified.kind === 'profile' ? match[1].toLowerCase() : null;
+}
+
+function postIdentity(value, base) {
+  const resolved = httpUrl(value, base);
+  if (!resolved) return null;
+  const platform = platformFor(resolved);
+  if (!platforms.includes(platform)) return null;
+  const target = new URL(resolved);
+  let path = target.pathname;
+  try { path = decodeURIComponent(path); } catch { return null; }
+  let match; let id; let author = null; let url;
+  if (platform === 'threads' && (match = path.match(/^\/@([A-Za-z0-9._]+)\/post\/([A-Za-z0-9_-]+)\/?$/))) {
+    author = match[1].toLowerCase(); id = match[2]; url = `https://www.threads.com/@${author}/post/${id}`;
+  } else if (platform === 'x' && (match = path.match(/^\/i\/(?:web\/)?status\/(\d+)(?:\/(?:photo|video)\/\d+)?\/?$/))) {
+    id = match[1]; url = `https://x.com/i/status/${id}`;
+  } else if (platform === 'x' && (match = path.match(/^\/(\w+)\/status\/(\d+)(?:\/(?:photo|video)\/\d+)?\/?$/))) {
+    author = match[1].toLowerCase(); id = match[2]; url = `https://x.com/${author}/status/${id}`;
+  } else if (platform === 'instagram' && (match = path.match(/^\/(?:([A-Za-z0-9._]+)\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?$/))) {
+    author = match[1]?.toLowerCase() || null; id = match[3];
+    url = `https://www.instagram.com/${match[2] === 'reels' ? 'reel' : match[2]}/${id}/`;
+  } else if (platform === 'tiktok' && (match = path.match(/^\/@([A-Za-z0-9._]+)\/(video|photo)\/(\d+)\/?$/))) {
+    author = match[1].toLowerCase(); id = match[3]; url = `https://www.tiktok.com/@${author}/${match[2]}/${id}`;
+  } else if (platform === 'linkedin') {
+    match = path.match(/^\/feed\/update\/urn:li:(activity|ugcPost):(\d+)\/?$/);
+    if (match) id = `${match[1]}:${match[2]}`;
+    else {
+      match = path.match(/^\/posts\/[^/]*-activity-(\d+)(?:-[^/]*)?\/?$/);
+      if (match) id = `activity:${match[1]}`;
+    }
+    if (id) url = `https://www.linkedin.com/feed/update/urn:li:${id}/`;
+  }
+  return url ? { platform, id, author, url } : null;
+}
+
+function publishedAt(value) {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0 || !Number.isFinite(new Date(value * 1000).getTime())) return null;
+    return new Date(value * 1000).toISOString();
+  }
+  if (typeof value !== 'string') return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/);
+  if (!match) return null;
+  const [, year, month, day, hour, minute, second] = match.map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()
+    || hour > 23 || minute > 59 || second > 59) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function createCollector(document, pageUrl, options = {}) {
+  const base = documentBase(document, pageUrl);
+  const requestedUrl = options.requestedUrl || pageUrl;
+  const direct = postIdentity(requestedUrl, requestedUrl);
+  const classified = classifyUrl(requestedUrl);
+  const author = platforms.includes(classified.platform) ? profileAuthor(classified.platform, requestedUrl, requestedUrl) : null;
+  const target = direct ? { ...direct, kind: 'post' } : { ...classified, ...(author ? { kind: 'profile' } : {}), author };
+  const included = (options.includeSelectors || []).map(selector => document.querySelector(selector)).filter(Boolean);
+  const ignored = (options.ignoreSelectors || []).flatMap(selector => [...document.querySelectorAll(selector)]);
+  const results = []; const records = new Map(); const budgets = new Map();
+  const profileUrlAuthor = (platform, value) => {
+    const url = httpUrl(value, base);
+    return url ? profileAuthor(platform, url, base) : null;
+  };
+
+  function inScope(element, script = false) {
+    if (!element || element.closest('template, noscript, style, [hidden], [aria-hidden="true"], [inert]')) return false;
+    const visibleRoot = script ? element.parentElement : element;
+    if (visibleRoot && !isVisible(visibleRoot)) return false;
+    return (!options.includeSelectors?.length || included.some(root => root.contains(element)))
+      && !ignored.some(root => root.contains(element));
+  }
+  function accepts(identity, knownAuthor) {
+    if (!platforms.includes(target.platform)) return true;
+    if (identity.platform !== target.platform) return false;
+    if (target.kind === 'profile') return knownAuthor !== null && knownAuthor === target.author;
+    if (target.kind === 'post' || target.kind === 'video') return identity.id === target.id
+      && (!target.author || knownAuthor === target.author);
+    return true;
+  }
+  function mediaAdd(media, type, rawUrl) {
+    const url = httpUrl(rawUrl, base);
+    if (url && ['image', 'video'].includes(type) && media.length < 64
+      && !media.some(item => item.type === type && item.url === url)) media.push({ type, url });
+  }
+  function add(rawUrl, source, fields = {}) {
+    if (fields.ambiguousAuthor) return;
+    const identity = postIdentity(rawUrl, base);
+    if (!identity) return;
+    const declaredAuthor = fields.author == null ? null : profileAuthor(identity.platform, fields.author, base);
+    if (fields.author != null && !declaredAuthor || identity.author && declaredAuthor && identity.author !== declaredAuthor) return;
+    const knownAuthor = declaredAuthor || identity.author;
+    if (!accepts(identity, knownAuthor)) return;
+    const key = `${identity.platform}/${['x', 'instagram', 'linkedin'].includes(identity.platform) ? '' : `${knownAuthor}/`}${identity.id}`;
+    const canonical = identity.platform === 'x' && knownAuthor ? `https://x.com/${knownAuthor}/status/${identity.id}` : identity.url;
+    let result = records.get(key);
+    if (result?.author && knownAuthor && result.author !== knownAuthor) return;
+    if (!result) {
+      result = { url: canonical, rawUrl, platform: identity.platform, id: identity.id, author: knownAuthor,
+        text: null, publishedAt: null, media: [], source };
+      records.set(key, result); results.push(result);
+    }
+    if (!result.author && knownAuthor) { result.author = knownAuthor; result.url = canonical; }
+    result.text ||= text(fields.text);
+    result.publishedAt ||= publishedAt(fields.publishedAt);
+    for (const item of fields.media || []) mediaAdd(result.media, item.type, item.url);
+  }
+  function bestVariant(variants) {
+    let best = null; let score = -1;
+    for (const variant of Array.isArray(variants) ? variants : []) {
+      const url = httpUrl(variant?.url, base);
+      if (!url) continue;
+      const area = typeof variant.width === 'number' && typeof variant.height === 'number'
+        && variant.width > 0 && variant.height > 0 ? variant.width * variant.height : 0;
+      if (!best || area > score) { best = url; score = area; }
+    }
+    return best;
+  }
+  function forPlatform(platform) {
+    return { base, target, identity: value => postIdentity(value, base),
+      profileAuthor: (name, value) => profileAuthor(name, value, base), profileUrlAuthor, mediaAdd, bestVariant,
+      add(rawUrl, source, fields) {
+        if (postIdentity(rawUrl, base)?.platform === platform) add(rawUrl, source, fields);
+      },
+      walk(root, visit, skip = () => false) {
+        if (!budgets.has(platform)) budgets.set(platform, { remaining: 10000 });
+        const budget = budgets.get(platform);
+        const pending = [[root, 0]];
+        while (pending.length && budget.remaining > 0) {
+          const [value, depth] = pending.pop();
+          if (!value || typeof value !== 'object' || depth > 64) continue;
+          budget.remaining--;
+          if (visit(value) === false) continue;
+          const entries = Object.entries(value);
+          for (let index = entries.length - 1; index >= 0; index--) {
+            const [key, child] = entries[index];
+            if (child && typeof child === 'object' && !skippedBranches.has(key.toLowerCase()) && !skip(key)) pending.push([child, depth + 1]);
+          }
+        }
+      },
+    };
+  }
+
+  return { base, target, results, inScope, add, mediaAdd, forPlatform,
+    identity: value => postIdentity(value, base),
+    profileAuthor: (platform, value) => profileAuthor(platform, value, base), profileUrlAuthor };
+}
+
+function samePost(left, right) {
+  return left.platform === right.platform && left.id === right.id
+    && (!left.author || !right.author || left.author === right.author);
+}
+
+function primaryDomReference(anchor, identity, ctx) {
+  const root = anchor.closest(containerSelector);
+  if (!root) return true;
+  if (root.matches('[data-is-reply="true"], [data-is-retweet="true"], [data-is-repost="true"]')) return false;
+  if (identity.platform === 'linkedin') {
+    const urn = root.getAttribute('data-urn');
+    const declared = urn && ctx.identity(`https://www.linkedin.com/feed/update/${urn}/`);
+    if (declared && declared.id !== identity.id) return false;
+  }
+  const datedPosts = [];
+  for (const post of [...root.querySelectorAll('a[href]')]
+    .filter(link => link.closest(containerSelector) === root && !link.closest(quotedSelector) && ctx.inScope(link)
+      && [...link.querySelectorAll('time')].some(time => ctx.inScope(time)))
+    .map(link => ctx.identity(link.getAttribute('href'))).filter(Boolean)) {
+    if (!datedPosts.some(value => samePost(value, post))) datedPosts.push(post);
+  }
+  return datedPosts.length !== 1 || samePost(datedPosts[0], identity);
+}
+
+function domFields(anchor, identity, ctx) {
+  const root = anchor.closest(containerSelector);
+  if (!root || root.closest(quotedSelector)) return {};
+  const owned = element => element.closest(containerSelector) === root && !element.closest(quotedSelector) && ctx.inScope(element);
+  const permalinks = [...root.querySelectorAll('a[href]')].filter(owned).map(link => ctx.identity(link.getAttribute('href'))).filter(Boolean);
+  if (permalinks.some(post => !samePost(post, identity))) return {};
+  const selectors = {
+    threads: '[data-post-text], [data-testid="post-text"], [itemprop="articleBody"], [itemprop="text"]',
+    x: '[data-testid="tweetText"]',
+    instagram: '[data-testid="post-caption"], [data-post-text], h1',
+    tiktok: '[data-e2e="browse-video-desc"], [data-e2e="video-desc"], [data-e2e="user-post-item-desc"]',
+    linkedin: '.update-components-text, .feed-shared-update-v2__description, .feed-shared-text__text-view, [data-post-text]',
+  };
+  const body = [...root.querySelectorAll(selectors[identity.platform])].find(owned);
+  const paragraphs = body ? [body] : [...root.querySelectorAll('p')].filter(owned);
+  const content = paragraphs.map(element => {
+    const clone = element.cloneNode(true);
+    const originals = [...element.querySelectorAll('*')]; const copies = [...clone.querySelectorAll('*')];
+    for (const [index, child] of originals.entries()) if (!owned(child) || child.matches('button, [role="button"], time')) copies[index].remove();
+    return htmlToText(clone.outerHTML);
+  }).filter(Boolean).join('\n\n');
+  const time = [...root.querySelectorAll('time[datetime], meta[itemprop="datePublished"][content]')].filter(owned)
+    .map(element => element.getAttribute('datetime') ?? element.getAttribute('content')).find(value => publishedAt(value));
+  let author = identity.author;
+  const actorSelector = identity.platform === 'linkedin'
+    ? 'a.update-components-actor__meta-link[href], a.feed-shared-actor__container-link[href], .base-main-card__info a.base-main-card__title[href], a[data-tracking-control-name*="actor"][href], a[rel~="author"][href]'
+    : 'header a[href], a[rel~="author"][href], [data-testid="post-author"] a[href], [data-testid="User-Name"] a[href], a[data-e2e="browse-username"][href]';
+  const authors = new Set([...root.querySelectorAll(actorSelector)].filter(owned)
+    .map(link => ctx.profileUrlAuthor(identity.platform, link.getAttribute('href'))).filter(Boolean));
+  if (authors.size > 1) return { ambiguousAuthor: true };
+  if (authors.size === 1) author = [...authors][0];
+  const media = [];
+  for (const element of root.querySelectorAll('img[src], img[data-delayed-url], video[src], video source[src]')) {
+    if (!owned(element)) continue;
+    if (identity.platform === 'tiktok' && identity.url.includes('/video/') && element.localName === 'img') continue;
+    const link = element.closest('a[href]');
+    if (element.localName === 'img' && link && ctx.profileUrlAuthor(identity.platform, link.getAttribute('href'))) continue;
+    if (element.localName === 'img' && !element.closest('figure, [data-post-media], [itemprop="image"], [data-testid="tweetPhoto"], [data-e2e="user-post-item"], .update-components-image, .feed-shared-image')
+      && !(identity.platform === 'instagram' && /^Photo by /i.test(element.getAttribute('alt') || ''))) continue;
+    ctx.mediaAdd(media, element.localName === 'img' ? 'image' : 'video', element.getAttribute('data-delayed-url') || element.getAttribute('src'));
+  }
+  return { author, text: content, publishedAt: time, media };
+}
+
+function readJson(script, maxBytes) {
+  const type = (script.getAttribute('type') || '').split(';')[0].trim().toLowerCase();
+  if (type && !['application/json', 'application/ld+json', 'text/javascript', 'application/javascript', 'module'].includes(type)) return null;
+  const content = script.textContent.trim().replace(/^\uFEFF/, '');
+  if (!content || Buffer.byteLength(content) > maxBytes) return null;
+  try { return { root: JSON.parse(content), type }; } catch {}
+  if (type === 'application/json' || type === 'application/ld+json') return null;
+  // Accept a known assignment only at the start of a script, after comments.
+  // Searching arbitrary JS text could otherwise parse a quoted code example.
+  let hydration = content;
+  while (hydration.startsWith('//') || hydration.startsWith('/*')) {
+    const end = hydration.startsWith('//') ? hydration.indexOf('\n') : hydration.indexOf('*/');
+    if (end < 0) return null;
+    hydration = hydration.slice(end + (hydration.startsWith('//') ? 1 : 2)).trimStart();
+  }
+  const assignment = /^(?:(?:var|let|const)\s+)?(?:window(?:\.(?:__INITIAL_STATE__|_sharedData|SIGI_STATE)|\[(?:"(?:__INITIAL_STATE__|_sharedData|SIGI_STATE)"|'(?:__INITIAL_STATE__|_sharedData|SIGI_STATE)')\])|(?:__INITIAL_STATE__|_sharedData|SIGI_STATE))\s*=\s*([\[{])/.exec(hydration);
+  if (!assignment) return null;
+  const start = assignment.index + assignment[0].length - 1;
+  let depth = 0; let quoted = false; let escaped = false;
+  for (let index = start; index < hydration.length; index++) {
+    const char = hydration[index];
+    if (quoted) { if (escaped) escaped = false; else if (char === '\\') escaped = true; else if (char === '"') quoted = false; }
+    else if (char === '"') quoted = true;
+    else if (char === '{' || char === '[') depth++;
+    else if ((char === '}' || char === ']') && --depth === 0) {
+      try { return { root: JSON.parse(hydration.slice(start, index + 1)), type }; } catch { return null; }
+    }
+  }
+  return null;
+}
+
+function jsonLd(root, ctx) {
+  const platform = ctx.target.platform;
+  const selected = platforms.includes(platform) ? [platform] : platforms;
+  // One bounded traversal; add() validates the actual platform and target.
+  const walker = ctx.forPlatform(selected[0]);
+  walker.walk(root, object => {
+    const types = [object['@type']].flat().filter(value => typeof value === 'string').map(value => value.split(/[\/#]/).at(-1));
+    if (!types.some(type => ['SocialMediaPosting', 'VideoObject'].includes(type))) return;
+    const declared = object.url ?? object['@id'];
+    const rawUrl = typeof declared === 'string' ? declared : declared?.['@id'];
+    const identity = ctx.identity(rawUrl);
+    if (!identity) return;
+    const actor = [object.author].flat().find(value => value && typeof value === 'object');
+    const author = actor?.url ? ctx.profileUrlAuthor(identity.platform, actor.url) : null;
+    if (actor?.url && !author) return;
+    const media = [];
+    for (const [field, type] of [['image', 'image'], ['video', 'video']]) for (const item of [object[field]].flat()) {
+      ctx.mediaAdd(media, type, typeof item === 'string' ? item : item?.contentUrl ?? item?.url);
+    }
+    ctx.add(rawUrl, 'json-ld', { author, text: object.articleBody ?? object.text ?? object.description,
+      publishedAt: object.datePublished ?? object.uploadDate, media });
+    return false;
+  }, key => ['comment', 'sharedContent', 'citation'].includes(key));
+}
+
+module.exports = { createCollector, primaryDomReference, domFields, postIdentity, profileAuthor, publishedAt, readJson, jsonLd, platforms, quotedSelector };

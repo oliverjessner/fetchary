@@ -24,7 +24,7 @@ Types:
   favicon          Highest-resolution accessible icon URL or bytes
   images           Referenced image URLs and metadata
   videos           Video files, streams and linked or embedded videos
-  posts            Threads posts found on the supplied page
+  posts            Threads, X, Instagram, TikTok and LinkedIn posts
   avatar           A public social profile's avatar URL
   selector         Elements matching a CSS selector
   social-links     Public social URLs linked by a webpage

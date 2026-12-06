@@ -22,7 +22,7 @@ const { domainRules, optionsForDomain, mergeOptions } = require('../utils/domain
 const { validateProfileOptions, createProfileManager, sharedProfileManager, profileManagerOption,
   applyProfileOptions, profileMetadata } = require('../profiles');
 const { socialLinks } = require('./social-links');
-const { insightBuilder } = require('../metrics/insights');
+const { insightBuilder, isVisible } = require('../metrics/insights');
 const contacts = require('./contacts');
 const { pageLinks, sitemapLinks } = require('./links');
 const { documentLinks } = require('./documents');
@@ -137,20 +137,21 @@ function pageMetadata(page) {
 function pageHtml(page) { return page.renderedHtml ?? page.rawHtml ?? page.rawBody.toString('utf8'); }
 function pageDocument(page) { return parseHTML(pageHtml(page)).document; }
 
-function accessStatus(page) {
+function accessStatus(page, visibleOnly = false) {
   const document = pageDocument(page);
+  const present = selector => [...document.querySelectorAll(selector)].some(element => !visibleOnly || isVisible(element));
   const title = document.querySelector('title')?.textContent || '';
   if (/captcha|just a moment|access denied|verify.*human|attention required/i.test(title)
-    || document.querySelector('[id^="cf-chl-"], #challenge-form, .g-recaptcha, .h-captcha, .cf-turnstile, iframe[src*="captcha"]')) return 'blocked';
+    || present('[id^="cf-chl-"], #challenge-form, .g-recaptcha, .h-captcha, .cf-turnstile, iframe[src*="captcha"]')) return 'blocked';
   const pathname = new URL(pageMetadata(page).finalUrl).pathname;
   if (/\/(?:login|signin|authwall|checkpoint|accounts\/login)(?:\/|$)/i.test(pathname)
-    || /^(?:sign in|log in|login required|sign up)/i.test(title) || document.querySelector('input[type="password"]')) return 'login_required';
+    || /^(?:sign in|log in|login required|sign up)/i.test(title) || present('input[type="password"]')) return 'login_required';
   return null;
 }
 
 function fallbackNeeded(page, result, type, settings) {
   if (type === 'tracker-intelligence') return false;
-  if (!shouldRender(page.contentType) || accessStatus(page)) return false;
+  if (!shouldRender(page.contentType) || accessStatus(page, type === 'posts')) return false;
   if (page.consent?.detected && settings.consent !== 'off') return true;
   const html = pageHtml(page);
   const scripts = /<script\b/i.test(html);
@@ -449,7 +450,7 @@ function extractLinkCollection(url, options, type) {
     }
     const method = { links: pageLinks, documents: documentLinks, videos: videoLinks, posts: postLinks }[type];
     const canExtract = (!['videos', 'posts'].includes(type) || shouldRender(page.contentType))
-      && (type !== 'posts' || !accessStatus(page));
+      && (type !== 'posts' || !accessStatus(page, true));
     const data = canExtract ? method(pageDocument(page), pageMetadata(page).finalUrl, filters) : [];
     return { data, [type]: data };
   });

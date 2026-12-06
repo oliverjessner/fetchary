@@ -1,6 +1,7 @@
 # Unreleased
 
 - Add `extractPosts()` and `extract posts` for Threads post links, available text, dates and media, with shared capture options and URL-list output.
+- Extend post extraction to X, Instagram, TikTok videos/photos and LinkedIn, with platform-specific embedded-data parsers and proven author/post matching.
 
 # 3.0.3
 

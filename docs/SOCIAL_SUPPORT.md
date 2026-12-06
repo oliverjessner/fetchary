@@ -13,6 +13,23 @@ public webpage HTML only. Their reduced fixtures have authored values; test
 execution for these additions is pending. They do not use remote JSON APIs,
 oEmbed, account tokens, or private messages.
 
+`extractPosts()` separately discovers post references and available text, dates
+and media for Threads, X, Instagram, TikTok and LinkedIn. The matrix's post
+support/metric columns describe engagement insights, not this collection API.
+Post discovery uses captured HTML/state only; its platform regressions use
+authored fixtures and do not establish live-site access. See [posts](CLI.md#posts).
+
+Anonymous post-discovery checks on **2026-12-06** returned five X posts from
+`@github` through browser fallback and seven LinkedIn posts from GitHub's company
+page. TikTok's tested `@tiktok` browser snapshot contained no post links or post
+payload. Instagram's `@instagram` and Threads' `@threads` browser captures failed
+in the resource phase before parsing with an unreadable request body. The
+Threads diagnostic traced this to a multipart `/ajax/bz` upload for which Chromium
+did not expose exact bytes. The guarded transport rejects such uploads
+instead of forwarding a potentially altered body. These observations describe
+those anonymous captures, not a guarantee of current or authenticated access.
+The full local suite, including the authored post fixtures, passed 853 tests.
+
 | Platform    | URL Recognition | Social Link Detection | Avatar Extraction | Follower Extraction     | Likes       | Comments    | Views       | Shares      | Profile Support | Post Support | Status  | Notes                                                                      |
 | ----------- | --------------- | --------------------- | ----------------- | ----------------------- | ----------- | ----------- | ----------- | ----------- | --------------- | ------------ | ------- | -------------------------------------------------------------------------- |
 | YouTube     | SUPPORTED       | SUPPORTED             | SUPPORTED         | SUPPORTED (subscribers) | SUPPORTED   | SUPPORTED   | SUPPORTED   | UNSUPPORTED | PARTIAL         | PARTIAL      | PARTIAL | Channel subscribers and video totals as posts; scoped video metrics, JSON-LD |
@@ -100,6 +117,11 @@ Tests: `test/semantic.test.js`,
   itemStruct `stats`/`statsV2` (`diggCount`, `commentCount`, `playCount`, `shareCount`,
   `collectCount`). JSON-LD is another scoped source for supported fields.
 - Avatar: matching user JSON, profile avatar elements, verified square metadata.
+- Post discovery: video/photo permalinks, named universal detail/user-post state,
+  or legacy SIGI user-post IDs resolved through ItemModule. Liked and recommended
+  lists are not profile feeds. Video covers are not image attachments. Profile
+  results require an explicit matching author. `posts-tiktok.test.js` contains
+  authored regression cases; a profile may need browser-loaded posts.
 - Browser: optional for public state, otherwise rendered pages may be needed.
   Cookie banners, nested shadow roots and dismissible login dialogs are covered;
   CAPTCHA dialogs are preserved.
@@ -125,6 +147,11 @@ Tests: `test/semantic.test.js`,
   caption numbers and unrelated media never supply these description totals.
 - Avatar: matching profile JSON, account-named image elements and verified square
   metadata fallback. Banners and rectangular preview images are excluded.
+- Post discovery: named legacy/modern owner timeline connections, direct media,
+  post/reel permalinks and scoped DOM/JSON-LD. Captions, timestamps and carousel
+  media are retained when available. Bare permalinks do not identify their owner;
+  a profile result needs matching owner/user data or a post actor link.
+  `posts-instagram.test.js` and `social/instagram-posts.html` use authored values.
 - Browser: optional for public embedded state; otherwise may be required for
   rendered content. Localized optional-cookie and dismissible login-dialog
   handling is tested. If optional auto rendering fails, usable partial HTTP
@@ -145,6 +172,11 @@ Tests: `test/semantic.test.js`,
   links, preferring exact tooltips when available.
 - Avatar: matching profile-photo elements or account-specific JSON. No status/post
   engagement metrics are implemented.
+- Post discovery: status links, recognized GraphQL timeline instruction entries
+  and direct tweet results, including note text and owned media. Known replies,
+  retweets, promoted entries and quote descendants are excluded from embedded
+  timelines. Internal `/i/status` and `/i/web/status` aliases retain an unknown
+  author until confirmed by data. `posts-x.test.js` uses authored regressions.
 - Browser: often necessary when public profile elements are rendered. Recognized
   optional-cookie and dismissible login dialogs remain supported. The browser
   user agent is not disguised; login/CAPTCHA access is never bypassed.
@@ -181,6 +213,12 @@ Tests: `test/semantic.test.js`,
   paragraphs inside that header are read independently of generated CSS classes;
   unrelated, nested recommendation and hidden cards are ignored.
 - Avatar: profile header image or matching Person/Organization image/logo.
+- Post discovery: activity/ugcPost permalinks, typed Voyager feed updates and
+  their explicitly referenced normalized entities, plus scoped DOM/JSON-LD.
+  Profile results require an actor URL matching the person/company profile;
+  opaque actor URNs and post slugs are not mapped to guessed profile names.
+  Reshares, drafts and sponsored records are excluded when marked in feed data.
+  `posts-linkedin.test.js` contains authored normalized feed regressions.
 - Browser: optional for HTTP-exposed data; localized consent and dismissible login
   dialogs are covered. An HTTP avatar can supply a safe same-capture login-wall
   fallback. The guarded public HTTP follower fallback is retained at a same-platform login wall; insights still report `login_required` and identify `followerCountFromRaw` as the source.

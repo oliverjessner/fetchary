@@ -468,7 +468,7 @@ fetchary extract selector https://example.com --selector a --attribute href --li
 | `emails` | Found email addresses; `--details` still prints only normalized values |
 | `telephone` | Found phone numbers in international form, retaining extensions; `--details` still prints only normalized values |
 | `links`, `documents`, `videos` | Unique discovered URLs in first-occurrence order; JSON retains every occurrence |
-| `posts` | Unique Threads post URLs in discovery order; JSON includes available post metadata |
+| `posts` | Unique supported social post URLs in discovery order; JSON includes available post metadata |
 | `metadata` | Present values in title, description, canonical, language, publishedAt, modifiedAt order; nulls omitted |
 | `structured-data` | One compact JSON object per line, JSON-LD first and Microdata items second |
 | `price` | One tab-separated candidate per line: amount, currency (or `-`), role, JSON evidence array |
@@ -564,24 +564,40 @@ rendering, or `browser` to inspect JavaScript content even when HTTP found video
 fetchary extract posts https://www.threads.com/@oliverjessner
 fetchary extract posts https://www.threads.com/@oliverjessner --list
 fetchary extract posts https://www.threads.com/@oliverjessner --mode browser --wait-after-load 500ms
+fetchary extract posts https://x.com/oliverjessner --list
+fetchary extract posts https://www.instagram.com/oliverjessner/
+fetchary extract posts https://www.tiktok.com/@oliverjessner
+fetchary extract posts https://www.linkedin.com/in/oliverjessner/recent-activity/all --mode browser
 fetchary extract posts https://example.com --include-selector main --ignore-selector footer --list
 ```
 
-`posts` currently discovers Threads posts only. It reads matching post links,
-embedded thread items and post JSON-LD from the captured page. Both threads.com
-and threads.net links are accepted and normalized to
-`https://www.threads.com/@username/post/SHORTCODE`, retaining shortcode case.
-Profile URLs return posts belonging to that username; a direct post URL selects
-that author and shortcode. Generic pages can supply Threads post references too.
+`posts` discovers Threads, X, Instagram, TikTok and LinkedIn posts from matching
+links, recognized embedded feed/detail data and post JSON-LD in the captured page.
+Generic pages can supply references to any of these platforms too.
+
+| Platform | Canonical URL and post identity |
+| --- | --- |
+| Threads | `https://www.threads.com/@username/post/SHORTCODE`; threads.net aliases merge, shortcode case is preserved |
+| X | `https://x.com/username/status/ID`; twitter.com aliases merge. `/i/status/ID` and `/i/web/status/ID` keep an unknown author until post data confirms it |
+| Instagram | `https://www.instagram.com/p/SHORTCODE/`, `/reel/SHORTCODE/` or `/tv/SHORTCODE/`; shortcode case is preserved |
+| TikTok | `https://www.tiktok.com/@username/video/ID` or `/photo/ID` |
+| LinkedIn | `https://www.linkedin.com/feed/update/urn:li:activity:ID/` or `urn:li:ugcPost:ID/`; `/posts/...-activity-ID-...` aliases merge |
+
+Profile URLs return posts with a matching proven author; a direct post URL
+selects its identity, including across redirects. Instagram and LinkedIn links
+often omit the author. On a profile request, these need matching embedded owner
+data or an explicit actor link in the post container. Unknown authors stay `null`
+on generic or direct-post requests; they are not guessed from a post slug.
 
 Default output and `--json` contain `data` and the convenience alias `posts`.
 Each record has `url`, `rawUrl`, `platform`, `id`, `author`, `text`, `publishedAt`,
-`media`, and `source`. The author is a lowercase username without `@`; missing text or a
+`media`, and `source`. The author is a lowercase username without `@`, or a
+LinkedIn key such as `in/name` or `company/name`; missing text or a
 reliable date stays `null`. Dates are normalized to ISO timestamps. Media entries
 contain `type` (`image` or `video`) and `url`; unavailable media is an empty array.
 `source` is `link`, `embedded-json` or `json-ld`.
 
-References to the same author and shortcode are merged in first-discovery order,
+References to the same platform and post identity are merged in discovery order,
 filling missing metadata and combining media. `--list` and `--urls-only` print
 one canonical post URL per line. `--json` takes precedence over list flags;
 `--quiet` suppresses successful output. Empty discoveries succeed with empty
@@ -591,11 +607,20 @@ The existing `social-insights --posts` flag still selects the post count.
 Include/ignore selectors scope source links and script blocks using the same
 rules as `videos`. Embedded data outside an included subtree cannot supply posts
 or enrich its records. Known recommendation, quoted-post and reply branches are
-excluded; unrelated authors and mismatched post identities are ignored.
+excluded when identified by the supported payload or container. Unrelated authors
+and mismatched post identities are ignored. DOM-only links cannot establish every
+reply, repost or recommendation relationship.
 Non-HTML responses and recognized login/challenge pages produce empty arrays.
 HTTP and browser transport failures retain their usual errors and exit codes.
-Malformed JSON is skipped. Embedded traversal is limited to 10,000 objects/thread
-items and 64 nesting levels per snapshot, with up to 64 media references per post.
+Malformed JSON is skipped. Embedded traversal is limited to 10,000 objects/items
+and 64 nesting levels per platform and snapshot, with up to 64 media references per post.
+
+Recognized embedded sources include Threads thread items, X timeline
+instructions and direct tweet results, Instagram named user timelines/direct
+media, TikTok universal detail/user-post data and legacy SIGI user-post IDs, and
+typed LinkedIn Voyager feed updates. JSON is parsed without execution; known
+hydration assignments at the start of a script are also accepted. Unrelated
+media-shaped objects, liked lists and arbitrary normalized entities are not feeds.
 
 The extractor reads the supplied snapshot without fetching each post or media
 target. It does not scroll, paginate, sort, or select the latest post. `auto`

@@ -183,10 +183,11 @@ export type VideoLink = {
   postUrl?: string;
 };
 export type VideosResult = ExtractionResult<VideoLink[], 'videos'> & { videos: VideoLink[] };
-/** A Threads post discovered in the captured page; unavailable metadata stays null. */
+export type PostPlatform = 'threads' | 'x' | 'instagram' | 'tiktok' | 'linkedin';
+/** A supported social post discovered in the captured page; unavailable metadata stays null. */
 export type ExtractedPost = {
-  url: string; rawUrl: string; platform: 'threads'; id: string;
-  /** Lowercase Threads username without the leading @. */
+  url: string; rawUrl: string; platform: PostPlatform; id: string;
+  /** Lowercase username, or a LinkedIn profile key such as in/name or company/name. */
   author: string | null;
   text: string | null; publishedAt: string | null;
   media: Array<{ type: 'image' | 'video'; url: string }>;
