@@ -567,11 +567,12 @@ fetchary extract posts https://www.threads.com/@oliverjessner --mode browser --w
 fetchary extract posts https://x.com/oliverjessner --list
 fetchary extract posts https://www.instagram.com/oliverjessner/
 fetchary extract posts https://www.tiktok.com/@oliverjessner
+fetchary extract posts https://www.youtube.com/@oliverjessner --list
 fetchary extract posts https://www.linkedin.com/in/oliverjessner/recent-activity/all --mode browser
 fetchary extract posts https://example.com --include-selector main --ignore-selector footer --list
 ```
 
-`posts` discovers Threads, X, Instagram, TikTok and LinkedIn posts from matching
+`posts` discovers Threads, X, Instagram, TikTok, LinkedIn and YouTube posts from matching
 links, recognized embedded feed/detail data and post JSON-LD in the captured page.
 Generic pages can supply references to any of these platforms too.
 
@@ -582,12 +583,21 @@ Generic pages can supply references to any of these platforms too.
 | Instagram | `https://www.instagram.com/p/SHORTCODE/`, `/reel/SHORTCODE/` or `/tv/SHORTCODE/`; shortcode case is preserved |
 | TikTok | `https://www.tiktok.com/@username/video/ID` or `/photo/ID` |
 | LinkedIn | `https://www.linkedin.com/feed/update/urn:li:activity:ID/` or `urn:li:ugcPost:ID/`; `/posts/...-activity-ID-...` aliases merge |
+| YouTube | `https://www.youtube.com/watch?v=ID`; watch, Shorts, live, embed and `youtu.be` aliases merge by case-sensitive video ID |
 
 Profile URLs return posts with a matching proven author; a direct post URL
 selects its identity, including across redirects. Instagram and LinkedIn links
 often omit the author. On a profile request, these need matching embedded owner
 data or an explicit actor link in the post container. Unknown authors stay `null`
 on generic or direct-post requests; they are not guessed from a post slug.
+
+Bare YouTube channel URLs are read through the channel's `/videos` tab while
+retaining the original requested URL. Explicit `/videos`, `/shorts` and `/streams`
+tabs are preserved. Recognized channel state must prove the owner; unrelated
+featured videos, playlists, recommendations and watch-next items are not upload
+lists. YouTube authors are proven lowercase handles or case-preserved
+`channel/UC...` keys. Channel video titles become `text`; direct video descriptions
+use the title as a fallback. Declared thumbnail URLs are image previews.
 
 Default output and `--json` contain `data` and the convenience alias `posts`.
 Each record has `url`, `rawUrl`, `platform`, `id`, `author`, `text`, `publishedAt`,
@@ -624,7 +634,8 @@ and 64 nesting levels per platform and snapshot, with up to 64 media references 
 Recognized embedded sources include Threads thread items, X timeline
 instructions and direct tweet results, Instagram named user timelines/direct
 media, TikTok universal detail/user-post data and legacy SIGI user-post IDs, and
-typed LinkedIn Voyager feed updates. JSON is parsed without execution; known
+typed LinkedIn Voyager feed updates. YouTube selected channel upload tabs and matching player responses are also
+recognized. JSON is parsed without execution; known
 hydration assignments at the start of a script are also accepted. Unrelated
 media-shaped objects, liked lists and arbitrary normalized entities are not feeds.
 

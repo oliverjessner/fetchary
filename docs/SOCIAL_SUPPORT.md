@@ -14,7 +14,7 @@ execution for these additions is pending. They do not use remote JSON APIs,
 oEmbed, account tokens, or private messages.
 
 `extractPosts()` separately discovers post references and available text, dates
-and media for Threads, X, Instagram, TikTok and LinkedIn. The matrix's post
+and media for Threads, X, Instagram, TikTok, LinkedIn and YouTube. The matrix's post
 support/metric columns describe engagement insights, not this collection API.
 Post discovery uses captured HTML/state only. Its regressions combine authored
 contract cases with reduced anonymous Instagram, TikTok and X captures from
@@ -34,6 +34,20 @@ aborted before body reading, avoiding the observed missing multipart bytes.
 Other unreadable uploads and resource failures still reject normally. Authenticated
 LinkedIn errors now preserve exactly HTTP `999` alongside standard status codes;
 this is a diagnostic fix, not proof of accepted session access.
+
+YouTube post discovery additionally reads selected channel Videos/Shorts/Streams
+tabs and matching player state, including current lockup cards. Anonymous checks
+on **2026-12-06** exposed thirteen channel videos and forty-eight Shorts with titles
+and declared previews. Their relative publication labels stay unknown; a directly
+captured video supplied a timezone-qualified publication timestamp. Bare channel
+URLs use the Videos tab. Reduced real fixtures cover these shapes, while
+ownership, alias, scope and error tests use separate authored variations.
+See the [sanitized YouTube live check](audits/youtube-posts-live-2026-12-06.json).
+
+A fresh TikTok check of `@oliverjessner` with default and consumer options still
+returned zero posts: both browser captures had an empty own-post list, and each
+observed two HTTP 200 post-list responses with empty bodies. No parser omission
+or explicit login/challenge block was proven. See the [sanitized live check](audits/tiktok-live-check-2026-12-06.json).
 
 | Platform    | URL Recognition | Social Link Detection | Avatar Extraction | Follower Extraction     | Likes       | Comments    | Views       | Shares      | Profile Support | Post Support | Status  | Notes                                                                      |
 | ----------- | --------------- | --------------------- | ----------------- | ----------------------- | ----------- | ----------- | ----------- | ----------- | --------------- | ------------ | ------- | -------------------------------------------------------------------------- |

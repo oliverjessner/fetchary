@@ -1211,7 +1211,7 @@ existing capture cache, limits, cancellation and HTTP/browser fallback rules.
 See the [video CLI reference](CLI.md#videos) for sources, supported extensions,
 scope rules, list output and discovery limits.
 
-`extractPosts(url, options?)` discovers Threads, X, Instagram, TikTok and LinkedIn
+`extractPosts(url, options?)` discovers Threads, X, Instagram, TikTok, LinkedIn and YouTube
 posts from a captured profile, post page or a page linking to those platforms.
 It is also available as
 `extract(url, { type: 'posts' })`, `client.extractPosts()` and the `posts` job
@@ -1237,7 +1237,7 @@ in `posts`. Records contain:
 ```ts
 type ExtractedPost = {
     url: string; rawUrl: string;
-    platform: 'threads' | 'x' | 'instagram' | 'tiktok' | 'linkedin'; id: string;
+    platform: 'threads' | 'x' | 'instagram' | 'tiktok' | 'linkedin' | 'youtube'; id: string;
     author: string | null;
     text: string | null; publishedAt: string | null;
     media: Array<{ type: 'image' | 'video'; url: string }>;
@@ -1247,8 +1247,11 @@ type PostsResult = ExtractionResult<ExtractedPost[], 'posts'> & { posts: Extract
 ```
 
 `author` is the lowercase username without `@`, or a LinkedIn profile key such as
-`in/name` or `company/name`. `id` is the case-sensitive Threads/Instagram
-shortcode, the X/TikTok numeric ID, or a LinkedIn `activity:ID` / `ugcPost:ID` key.
+`in/name` or `company/name`. YouTube authors use a proven lowercase handle, or a
+`channel/UC...` key with the opaque channel ID's case preserved. Explicit legacy
+`c/name` and `user/name` profile aliases can also prove ownership.
+`id` is the case-sensitive Threads/Instagram shortcode or YouTube video ID,
+the X/TikTok numeric ID, or a LinkedIn `activity:ID` / `ugcPost:ID` key.
 Permalinks normalize across known aliases; see the
 [canonical URL table](CLI.md#posts). The original declared link
 is retained in `rawUrl`; code-only embedded posts use their constructed permalink.
@@ -1265,7 +1268,9 @@ The extractor reads links, matching post JSON-LD and recognized platform data:
 Threads `thread_items[].post`, X GraphQL timeline instructions/direct tweet
 results, named Instagram profile/direct-media records, TikTok universal detail
 and user-post records or SIGI user-post ID lists, and typed LinkedIn Voyager
-updates. It scopes profile results to a proven author and direct-post results
+updates. YouTube reads the selected channel upload tab in `ytInitialData` and
+the matching video's `ytInitialPlayerResponse`; unrelated featured, playlist and
+watch-next data are excluded. It scopes profile results to a proven author and direct-post results
 to the requested identity, including across redirects. Instagram and LinkedIn
 permalinks alone cannot prove profile ownership; owner/actor data is required.
 An unknown author remains `null` on direct-post and generic-page requests.
@@ -1277,6 +1282,16 @@ while preserving first-discovery order and the first reference's `source`.
 Include/ignore selectors also scope script blocks; scripts outside the selection
 cannot supply metadata. Unsupported/non-HTML pages and recognized login or
 challenge pages return empty arrays. Transport errors still reject normally.
+
+For YouTube, a bare channel URL such as `https://www.youtube.com/@oliverjessner`
+is captured through its `/videos` tab. `requestedUrl` remains the caller's URL;
+explicit `/videos`, `/shorts` and `/streams` URLs keep their selected tab. Profile
+metadata and any explicit card byline must agree on channel ownership. Channel
+records use the video title as `text`; a direct video uses its description with
+title fallback. Declared thumbnails are image previews, not playable video URLs.
+Watch, Shorts, live, embed and `youtu.be` references for one video merge by their
+case-sensitive eleven-character ID. Relative labels and calendar-only dates stay
+unknown; direct video state can supply a timezone-qualified publication timestamp.
 
 It does not scroll, paginate, request individual posts, sort or limit results.
 An empty scripted result can trigger the existing single `auto` browser fallback.

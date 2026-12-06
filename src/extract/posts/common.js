@@ -5,7 +5,7 @@ const { htmlToText } = require('../../utils/html');
 const { classifyUrl, platformFor } = require('../../utils/social');
 const { isVisible } = require('../../metrics/insights');
 
-const platforms = ['threads', 'x', 'instagram', 'tiktok', 'linkedin'];
+const platforms = ['threads', 'x', 'instagram', 'tiktok', 'linkedin', 'youtube'];
 const containerSelector = 'article, [role="article"], [data-post-id], [data-testid="tweet"], [data-e2e="user-post-item"], [data-e2e="browse-video"], .feed-shared-update-v2, .occludable-update, [data-urn^="urn:li:activity:"], [data-urn^="urn:li:ugcPost:"]';
 const quotedSelector = 'blockquote, [data-quoted-post], [data-reposted-post], [data-recommended-post], [data-testid="quoteTweet"], [data-testid="quotedTweet"], .feed-shared-update-v2__reshared-content, .update-components-reshared-content';
 const skippedBranches = new Set(['relatedposts', 'related_posts', 'recommendation', 'recommendations',
@@ -13,7 +13,29 @@ const skippedBranches = new Set(['relatedposts', 'related_posts', 'recommendatio
   'quotedpost', 'reposted', 'reposted_post', 'repostedpost', 'replies']);
 const text = value => typeof value === 'string' ? value.trim() || null : null;
 
+function youtubeAuthor(value, base) {
+  const handle = value => typeof value === 'string' && !['.', '..'].includes(value)
+    && /^[\p{L}\p{N}\p{M}._·-]+$/u.test(value) ? value.toLowerCase() : null;
+  if (typeof value !== 'string' || !value) return null;
+  if (/^channel\/UC[A-Za-z0-9_-]{22}$/.test(value)) return value;
+  const key = value.match(/^(c|user)\/([^/]+)$/);
+  if (key) return handle(key[2]) && `${key[1]}/${handle(key[2])}`;
+  if (!value.includes('/') && !value.includes(':')) return handle(value.replace(/^@/, ''));
+  const resolved = httpUrl(value, base);
+  if (!resolved || platformFor(resolved) !== 'youtube') return null;
+  const url = new URL(resolved);
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname) || url.port) return null;
+  let path;
+  try { path = decodeURIComponent(url.pathname).replace(/\/+$/, ''); } catch { return null; }
+  const match = path.match(/^\/(?:@([^/]+)|(channel|c|user)\/([^/]+))(?:\/(?:videos|shorts|streams))?$/);
+  if (!match) return null;
+  if (match[1]) return handle(match[1]);
+  if (match[2] === 'channel') return /^UC[A-Za-z0-9_-]{22}$/.test(match[3]) ? `channel/${match[3]}` : null;
+  return handle(match[3]) && `${match[2]}/${handle(match[3])}`;
+}
+
 function profileAuthor(platform, value, base) {
+  if (platform === 'youtube') return youtubeAuthor(value, base);
   if (typeof value !== 'string' || !value) return null;
   if (platform === 'linkedin' && /^(?:in|company|school|showcase)\/[\w%-]+$/i.test(value)) return value.toLowerCase();
   if (!value.includes('/') && !value.includes(':')) {
@@ -37,13 +59,22 @@ function profileAuthor(platform, value, base) {
 function postIdentity(value, base) {
   const resolved = httpUrl(value, base);
   if (!resolved) return null;
-  const platform = platformFor(resolved);
-  if (!platforms.includes(platform)) return null;
   const target = new URL(resolved);
+  const privacyEmbed = ['youtube-nocookie.com', 'www.youtube-nocookie.com'].includes(target.hostname);
+  const platform = privacyEmbed ? 'youtube' : platformFor(resolved);
+  if (!platforms.includes(platform)) return null;
   let path = target.pathname;
   try { path = decodeURIComponent(path); } catch { return null; }
   let match; let id; let author = null; let url;
-  if (platform === 'threads' && (match = path.match(/^\/@([A-Za-z0-9._]+)\/post\/([A-Za-z0-9_-]+)\/?$/))) {
+  if (platform === 'youtube') {
+    if (target.port) return null;
+    if (['youtu.be', 'www.youtu.be'].includes(target.hostname)) id = path.match(/^\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+    else if (['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(target.hostname) || privacyEmbed) {
+      if (!privacyEmbed && /^\/watch\/?$/.test(path) && target.searchParams.getAll('v').length === 1) id = target.searchParams.get('v');
+      else id = path.match(privacyEmbed ? /^\/embed\/([A-Za-z0-9_-]{11})\/?$/ : /^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})\/?$/)?.[1];
+    }
+    if (/^[A-Za-z0-9_-]{11}$/.test(id || '')) url = `https://www.youtube.com/watch?v=${id}`;
+  } else if (platform === 'threads' && (match = path.match(/^\/@([A-Za-z0-9._]+)\/post\/([A-Za-z0-9_-]+)\/?$/))) {
     author = match[1].toLowerCase(); id = match[2]; url = `https://www.threads.com/@${author}/post/${id}`;
   } else if (platform === 'x' && (match = path.match(/^\/i\/(?:web\/)?status\/(\d+)(?:\/(?:photo|video)\/\d+)?\/?$/))) {
     id = match[1]; url = `https://x.com/i/status/${id}`;
@@ -64,6 +95,24 @@ function postIdentity(value, base) {
     if (id) url = `https://www.linkedin.com/feed/update/urn:li:${id}/`;
   }
   return url ? { platform, id, author, url } : null;
+}
+
+function postsCaptureUrl(value) {
+  const url = new URL(value);
+  if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(url.hostname)
+    || !youtubeAuthor(value)) return value;
+  const path = url.pathname.replace(/\/+$/, '');
+  if (!/^\/(?:@[^/]+|(?:channel|c|user)\/[^/]+)$/.test(path)) return value;
+  url.pathname = `${path}/videos`;
+  return url.href;
+}
+
+function imagePreviewUrl(value, base) {
+  const resolved = httpUrl(value, base);
+  if (!resolved || postIdentity(resolved, base)) return null;
+  let path = new URL(resolved).pathname;
+  try { path = decodeURIComponent(path); } catch {}
+  return /\.(?:mp4|m4v|webm|mov|avi|mkv|ogv|mpeg|mpg|mpe|ts|mts|m2ts|3gp|3g2|flv|f4v|wmv|m3u8|mpd)$/i.test(path) ? null : resolved;
 }
 
 function publishedAt(value) {
@@ -92,6 +141,7 @@ function createCollector(document, pageUrl, options = {}) {
   const ignored = (options.ignoreSelectors || []).flatMap(selector => [...document.querySelectorAll(selector)]);
   const results = []; const records = new Map(); const budgets = new Map();
   const fallbackMediaRecords = new WeakSet();
+  const youtubeAliases = new WeakMap();
   const profileUrlAuthor = (platform, value) => {
     const url = httpUrl(value, base);
     return url ? profileAuthor(platform, url, base) : null;
@@ -115,13 +165,14 @@ function createCollector(document, pageUrl, options = {}) {
     return (!options.includeSelectors?.length || included.some(root => root.contains(element)))
       && !ignored.some(root => root.contains(element));
   }
-  function accepts(identity, knownAuthor) {
+  function accepts(identity, knownAuthor, aliases) {
     if (!platforms.includes(target.platform)) return true;
     if (identity.platform !== target.platform) return false;
-    if (target.kind === 'profile') return knownAuthor !== null && knownAuthor === target.author;
+    if (target.kind === 'profile') return knownAuthor !== null && (knownAuthor === target.author
+      || identity.platform === 'youtube' && aliases.has(target.author));
     if (target.kind === 'post' || target.kind === 'video') return identity.id === target.id
       && (!target.author || knownAuthor === target.author);
-    return true;
+    return target.platform !== 'youtube';
   }
   function mediaAdd(media, type, rawUrl) {
     const url = httpUrl(rawUrl, base);
@@ -135,17 +186,32 @@ function createCollector(document, pageUrl, options = {}) {
     const declaredAuthor = fields.author == null ? null : profileAuthor(identity.platform, fields.author, base);
     if (fields.author != null && !declaredAuthor || identity.author && declaredAuthor && identity.author !== declaredAuthor) return;
     const knownAuthor = declaredAuthor || identity.author;
-    if (!accepts(identity, knownAuthor)) return;
-    const key = `${identity.platform}/${['x', 'instagram', 'linkedin'].includes(identity.platform) ? '' : `${knownAuthor}/`}${identity.id}`;
+    const aliases = new Set(identity.platform === 'youtube' ? [knownAuthor,
+      ...(Array.isArray(fields.authorAliases) ? fields.authorAliases.slice(0, 8).map(value => profileAuthor('youtube', value, base)) : [])].filter(Boolean) : []);
+    const channelAliases = [...aliases].filter(alias => alias.startsWith('channel/'));
+    if (channelAliases.length > 1) return;
+    if (!accepts(identity, knownAuthor, aliases)) return;
+    const key = `${identity.platform}/${['x', 'instagram', 'linkedin', 'youtube'].includes(identity.platform) ? '' : `${knownAuthor}/`}${identity.id}`;
     const canonical = identity.platform === 'x' && knownAuthor ? `https://x.com/${knownAuthor}/status/${identity.id}` : identity.url;
     let result = records.get(key);
-    if (result?.author && knownAuthor && result.author !== knownAuthor) return;
+    if (identity.platform === 'youtube' && result && channelAliases.length) {
+      const previousChannels = [...(youtubeAliases.get(result) || [])].filter(alias => alias.startsWith('channel/'));
+      if (previousChannels.length && !previousChannels.some(alias => aliases.has(alias))) return;
+    }
+    if (result?.author && knownAuthor && result.author !== knownAuthor
+      && !(identity.platform === 'youtube' && [...aliases].some(alias => youtubeAliases.get(result)?.has(alias)))) return;
     if (!result) {
       result = { url: canonical, rawUrl, platform: identity.platform, id: identity.id, author: knownAuthor,
         text: null, publishedAt: null, media: [], source };
       records.set(key, result); results.push(result);
     }
     if (!result.author && knownAuthor) { result.author = knownAuthor; result.url = canonical; }
+    if (identity.platform === 'youtube') {
+      const previous = youtubeAliases.get(result) || new Set();
+      for (const alias of aliases) previous.add(alias);
+      youtubeAliases.set(result, previous);
+      if (result.author?.startsWith('channel/') && knownAuthor && !knownAuthor.includes('/')) result.author = knownAuthor;
+    }
     result.text ||= text(fields.text);
     result.publishedAt ||= publishedAt(fields.publishedAt);
     const incoming = [];
@@ -176,6 +242,7 @@ function createCollector(document, pageUrl, options = {}) {
   function forPlatform(platform) {
     return { base, target, identity: value => postIdentity(value, base),
       profileAuthor: (name, value) => profileAuthor(name, value, base), profileUrlAuthor, mediaAdd, bestVariant,
+      imagePreviewUrl: value => imagePreviewUrl(value, base),
       add(rawUrl, source, fields) {
         if (postIdentity(rawUrl, base)?.platform === platform) add(rawUrl, source, fields);
       },
@@ -234,6 +301,7 @@ function domFields(anchor, identity, ctx) {
   const permalinks = [...root.querySelectorAll('a[href]')].filter(owned).map(link => ctx.identity(link.getAttribute('href'))).filter(Boolean);
   if (permalinks.some(post => !samePost(post, identity))) return {};
   const selectors = {
+    youtube: '#video-title, [data-post-text], [itemprop="description"]',
     threads: '[data-post-text], [data-testid="post-text"], [itemprop="articleBody"], [itemprop="text"]',
     x: '[data-testid="tweetText"], div[dir="auto"].letterforms-chirp',
     instagram: '[data-testid="post-caption"], [data-post-text], h1',
@@ -309,7 +377,7 @@ function readJson(script, maxBytes) {
     if (end < 0) return null;
     hydration = hydration.slice(end + (hydration.startsWith('//') ? 1 : 2)).trimStart();
   }
-  const assignment = /^(?:(?:var|let|const)\s+)?(?:window(?:\.(?:__INITIAL_STATE__|_sharedData|SIGI_STATE)|\[(?:"(?:__INITIAL_STATE__|_sharedData|SIGI_STATE)"|'(?:__INITIAL_STATE__|_sharedData|SIGI_STATE)')\])|(?:__INITIAL_STATE__|_sharedData|SIGI_STATE))\s*=\s*([\[{])/.exec(hydration);
+  const assignment = /^(?:(?:var|let|const)\s+)?(?:window(?:\.(?:__INITIAL_STATE__|_sharedData|SIGI_STATE|ytInitialData|ytInitialPlayerResponse)|\[(?:"(?:__INITIAL_STATE__|_sharedData|SIGI_STATE|ytInitialData|ytInitialPlayerResponse)"|'(?:__INITIAL_STATE__|_sharedData|SIGI_STATE|ytInitialData|ytInitialPlayerResponse)')\])|(?:__INITIAL_STATE__|_sharedData|SIGI_STATE|ytInitialData|ytInitialPlayerResponse))\s*=\s*([\[{])/.exec(hydration);
   if (!assignment) return null;
   const start = assignment.index + assignment[0].length - 1;
   let depth = 0; let quoted = false; let escaped = false;
@@ -342,12 +410,27 @@ function jsonLd(root, ctx) {
     if (actor?.url && !author) return;
     const media = [];
     for (const [field, type] of [['image', 'image'], ['video', 'video']]) for (const item of [object[field]].flat()) {
-      ctx.mediaAdd(media, type, typeof item === 'string' ? item : item?.contentUrl ?? item?.url);
+      let value = typeof item === 'string' ? item : item?.contentUrl ?? item?.url;
+      if (identity.platform === 'youtube') {
+        if (media.some(item => item.type === type)) continue;
+        value = type === 'image' ? imagePreviewUrl(value, ctx.base) : postIdentity(value, ctx.base) ? null : value;
+      }
+      ctx.mediaAdd(media, type, value);
     }
-    ctx.add(rawUrl, 'json-ld', { author, text: object.articleBody ?? object.text ?? object.description,
-      publishedAt: object.datePublished ?? object.uploadDate, media });
+    // A video's representative image is a preview, not another attachment
+    // beside an explicitly declared media file or a later matching DOM video.
+    if (identity.platform === 'youtube' && media.some(item => item.type === 'video')) {
+      media.splice(0, media.length, ...media.filter(item => item.type === 'video'));
+    }
+    const fallback = identity.platform === 'youtube' && !media.some(item => item.type === 'video');
+    if (fallback && !media.length) for (const item of [object.thumbnailUrl].flat().slice(0, 64)) {
+      ctx.mediaAdd(media, 'image', imagePreviewUrl(typeof item === 'string' ? item : item?.url, ctx.base));
+      if (media.length) break;
+    }
+    ctx.add(rawUrl, 'json-ld', { author, text: object.articleBody ?? object.text ?? object.description ?? (identity.platform === 'youtube' ? object.name : undefined),
+      publishedAt: object.datePublished ?? object.uploadDate, media, mediaFallback: fallback });
     return false;
   }, key => ['comment', 'sharedContent', 'citation'].includes(key));
 }
 
-module.exports = { createCollector, primaryDomReference, domFields, postIdentity, profileAuthor, publishedAt, readJson, jsonLd, platforms, quotedSelector };
+module.exports = { createCollector, primaryDomReference, domFields, postIdentity, profileAuthor, publishedAt, readJson, jsonLd, platforms, quotedSelector, postsCaptureUrl };

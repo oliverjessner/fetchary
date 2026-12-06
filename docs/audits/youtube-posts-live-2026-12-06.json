@@ -1,0 +1,74 @@
+{
+  "checkedAt": "2026-12-06T18:51:24.161Z",
+  "scope": "Anonymous public YouTube extractPosts using the existing capture pipeline. No saved cookies, session, API endpoints or media downloads.",
+  "options": {
+    "mode": "auto",
+    "consent": "reject",
+    "timeout": 30000,
+    "cacheTtlMs": 0,
+    "insecure": false,
+    "profileRotation": "default"
+  },
+  "checks": [
+    {
+      "requestedUrl": "https://www.youtube.com/@oliverjessner",
+      "finalUrl": "https://www.youtube.com/@oliverjessner/videos?cbrd=1&ucbcb=1",
+      "captureMode": "http",
+      "status": 200,
+      "posts": 13,
+      "textAvailable": 13,
+      "absoluteDates": 0,
+      "imagePreviews": 13,
+      "videoMedia": 0,
+      "first": {
+        "url": "https://www.youtube.com/watch?v=4mwxAcGQjnI",
+        "id": "4mwxAcGQjnI",
+        "author": "oliverjessner",
+        "publishedAt": null,
+        "mediaCount": 1
+      }
+    },
+    {
+      "requestedUrl": "https://www.youtube.com/watch?v=4mwxAcGQjnI",
+      "finalUrl": "https://www.youtube.com/watch?v=4mwxAcGQjnI",
+      "captureMode": "http",
+      "status": 200,
+      "posts": 1,
+      "textAvailable": 1,
+      "absoluteDates": 1,
+      "imagePreviews": 1,
+      "videoMedia": 0,
+      "first": {
+        "url": "https://www.youtube.com/watch?v=4mwxAcGQjnI",
+        "id": "4mwxAcGQjnI",
+        "author": "oliverjessner",
+        "publishedAt": "2026-09-30T16:46:18.000Z",
+        "mediaCount": 1
+      }
+    },
+    {
+      "requestedUrl": "https://www.youtube.com/@oliverjessner/shorts",
+      "finalUrl": "https://www.youtube.com/@oliverjessner/shorts?cbrd=1&ucbcb=1",
+      "captureMode": "http",
+      "status": 200,
+      "posts": 48,
+      "textAvailable": 48,
+      "absoluteDates": 0,
+      "imagePreviews": 48,
+      "videoMedia": 0,
+      "first": {
+        "url": "https://www.youtube.com/watch?v=pkQfGUIA-98",
+        "id": "pkQfGUIA-98",
+        "author": "oliverjessner",
+        "publishedAt": null,
+        "mediaCount": 1
+      }
+    }
+  ],
+  "notes": [
+    "Channel and Shorts list publication labels are relative and remain null.",
+    "One actual declared thumbnail is returned as an image preview; watch-page and streaming URLs are not video media.",
+    "The direct publication timestamp comes from matching playerMicroformatRenderer.publishDate.",
+    "Only bounded counts, public IDs, public URLs and date/availability fields are retained."
+  ]
+}

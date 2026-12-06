@@ -2,6 +2,7 @@
 
 const { createCollector, primaryDomReference, domFields, readJson, jsonLd, quotedSelector } = require('./posts/common');
 const adapters = [
+  ['youtube', require('./posts/youtube'), /"(?:videoDetails|twoColumnBrowseResultsRenderer|singleColumnBrowseResultsRenderer|playerMicroformatRenderer)"\s*:/],
   ['threads', require('./posts/threads'), /"thread_items"\s*:/],
   ['x', require('./posts/x'), /"(?:tweet_results|tweetResult|tweets|instructions)"\s*:/],
   ['instagram', require('./posts/instagram'), /"(?:edge_owner_to_timeline_media|shortcode_media|xdt_shortcode_media|xdt_api__v1__feed__user_timeline_graphql_connection|polaris_ordered_timeline_connection|xig_polaris_media)"\s*:/],

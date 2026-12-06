@@ -183,11 +183,11 @@ export type VideoLink = {
   postUrl?: string;
 };
 export type VideosResult = ExtractionResult<VideoLink[], 'videos'> & { videos: VideoLink[] };
-export type PostPlatform = 'threads' | 'x' | 'instagram' | 'tiktok' | 'linkedin';
+export type PostPlatform = 'threads' | 'x' | 'instagram' | 'tiktok' | 'linkedin' | 'youtube';
 /** A supported social post discovered in the captured page; unavailable metadata stays null. */
 export type ExtractedPost = {
   url: string; rawUrl: string; platform: PostPlatform; id: string;
-  /** Lowercase username, or a LinkedIn profile key such as in/name or company/name. */
+  /** Lowercase username, LinkedIn profile key, or YouTube channel/ID (opaque ID case preserved). */
   author: string | null;
   text: string | null; publishedAt: string | null;
   media: Array<{ type: 'image' | 'video'; url: string }>;

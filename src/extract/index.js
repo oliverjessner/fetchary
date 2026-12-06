@@ -27,6 +27,7 @@ const contacts = require('./contacts');
 const { pageLinks, sitemapLinks } = require('./links');
 const { documentLinks } = require('./documents');
 const { videoLinks } = require('./videos');
+const { postsCaptureUrl } = require('./posts/common');
 const { postLinks } = require('./posts');
 const { pageMetadata: extractPageMetadata } = require('./metadata');
 const { structuredData } = require('./structured-data');
@@ -182,6 +183,10 @@ async function withCapture(url, options, type, operation) {
   let page;
   try {
     const source = { url: requestedUrl, captureMode: settings.mode === 'browser' ? 'browser' : 'http', waitAfterLoadMs: settings.waitAfterLoadMs };
+    if (type === 'posts') {
+      const transportUrl = postsCaptureUrl(requestedUrl);
+      if (transportUrl !== requestedUrl) source.transportUrl = transportUrl;
+    }
     page = await capture.capture(source);
     let result;
     try { result = await operation(page, settings); } catch (error) {

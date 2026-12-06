@@ -56,6 +56,7 @@ class CaptureManager {
   async capture(source) {
     this.options.signal?.throwIfAborted();
     const { url } = await validateRemoteUrl(source.url, this.options);
+    if (source.transportUrl) await validateRemoteUrl(source.transportUrl, this.options);
     const headers = new Headers(this.headers);
     headers.set('user-agent', this.userAgent);
     // Explicit credentials bypass the global cache. Private clients can retain
@@ -63,7 +64,7 @@ class CaptureManager {
     const sensitive = url.username || url.password || [...headers.keys()].some(name => ['authorization', 'cookie', 'proxy-authorization'].includes(name));
     const ttlMs = this.options.signal || this.options.cookieJar ? 0 : sensitive && this.cache === sharedCaptureCache ? 0 : this.cacheTtlMs;
     const key = JSON.stringify([
-      url.href, source.captureMode, [...headers.entries()].sort(), this.timeout,
+      url.href, source.transportUrl || null, source.captureMode, [...headers.entries()].sort(), this.timeout,
       identity(this.httpFetch), identity(this.browserIdentity), identity(this.vendorIdentity),
       this.options.maxResponseBytes, Boolean(this.options.allowPrivateNetwork), this.options.insecure !== false, identity(this.options.lookup),
       this.options.consent ?? 'reject',
@@ -91,7 +92,7 @@ class CaptureManager {
     ...(this.options.resolvedProfile ? { profile: profileMetadata(this.options, this.lastCaptureMode || 'http') } : {}) }; }
 
   async _capture(source) {
-    const transportUrl = require('../vendors/telegram').captureUrl?.(source.url) || source.url;
+    const transportUrl = source.transportUrl || require('../vendors/telegram').captureUrl?.(source.url) || source.url;
     const httpStarted = performance.now();
     let http;
     try { http = source.httpCapture || await captureHttp({

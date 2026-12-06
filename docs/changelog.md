@@ -1,3 +1,7 @@
+# 3.2.0
+
+- Add YouTube videos and Shorts to `extractPosts()`, including proven channel ownership, titles/descriptions, declared previews and available absolute publication timestamps. Read bare channel URLs through their Videos tab using the existing capture path; preserve discovery order and unknown dates.
+
 # 3.1.1
 
 - Preserve LinkedIn's HTTP 999 in safely reconstructed authenticated errors, including bounded nested causes, without exposing credentials or modifying saved sessions.

@@ -1,0 +1,150 @@
+{
+  "recordedAt": "2026-12-06T18:44:32.431Z",
+  "profileURL": "https://www.tiktok.com/@oliverjessner",
+  "fetcharyVersion": "3.1.1",
+  "method": "Fresh anonymous public extractPosts calls through the existing guarded HTTP/browser capture. A launchBrowser observer delegates unchanged and counts only status/body bytes passed to request.respond for /api/post/item_list/. CaptureManager snapshots are inspected only in memory. All other options are defaults or the explicitly recorded consumer options.",
+  "privacy": {
+    "savedSessionsUsed": false,
+    "userCookieStoresRead": false,
+    "applicationDatabaseAccessed": false,
+    "rawHTMLSaved": false,
+    "requestHeadersSaved": false,
+    "requestBodiesSaved": false,
+    "queryParametersSaved": false,
+    "tokensSaved": false
+  },
+  "captures": [
+    {
+      "label": "default-auto",
+      "startedAt": "2026-12-06T18:43:38.734Z",
+      "durationMs": 9225,
+      "publicOptions": {},
+      "error": null,
+      "status": 200,
+      "captureMode": "browser",
+      "profile": {
+        "id": "notebook-1",
+        "rotation": "round-robin"
+      },
+      "consent": {
+        "detected": true,
+        "provider": "generic",
+        "action": "reject",
+        "status": "handled"
+      },
+      "counts": {
+        "posts": 0,
+        "text": 0,
+        "absoluteDates": 0,
+        "media": 0
+      },
+      "dataPostsSameArray": true,
+      "source": {
+        "title": "Oliver Jessner | Tech (@oliverjessner) | TikTok",
+        "capturedModes": [
+          "http",
+          "browser"
+        ],
+        "rawBytes": 379515,
+        "renderedBytes": 495328,
+        "ownPostLinkCount": 0,
+        "stateFacts": [
+          {
+            "path": "__DEFAULT_SCOPE__.webapp.user-detail",
+            "statusCode": 0,
+            "profile": "oliverjessner",
+            "reportedVideoCount": 864,
+            "itemListCount": 0
+          }
+        ],
+        "forwardedPostListResponses": [
+          {
+            "path": "/api/post/item_list/",
+            "status": 200,
+            "bodyBytes": 0
+          },
+          {
+            "path": "/api/post/item_list/",
+            "status": 200,
+            "bodyBytes": 0
+          }
+        ]
+      }
+    },
+    {
+      "label": "consumer-auto",
+      "startedAt": "2026-12-06T18:43:58.759Z",
+      "durationMs": 8253,
+      "publicOptions": {
+        "mode": "auto",
+        "consent": "reject",
+        "timeout": 30000,
+        "insecure": false,
+        "cacheTtlMs": 0
+      },
+      "error": null,
+      "status": 200,
+      "captureMode": "browser",
+      "profile": {
+        "id": "notebook-1",
+        "rotation": "round-robin"
+      },
+      "consent": {
+        "detected": false,
+        "provider": null,
+        "action": "reject",
+        "status": "not_detected"
+      },
+      "counts": {
+        "posts": 0,
+        "text": 0,
+        "absoluteDates": 0,
+        "media": 0
+      },
+      "dataPostsSameArray": true,
+      "source": {
+        "title": "Oliver Jessner | Tech (@oliverjessner) | TikTok",
+        "capturedModes": [
+          "http",
+          "browser"
+        ],
+        "rawBytes": 380819,
+        "renderedBytes": 495649,
+        "ownPostLinkCount": 0,
+        "stateFacts": [
+          {
+            "path": "__DEFAULT_SCOPE__.webapp.user-detail",
+            "statusCode": 0,
+            "profile": "oliverjessner",
+            "reportedVideoCount": 864,
+            "itemListCount": 0
+          }
+        ],
+        "forwardedPostListResponses": [
+          {
+            "path": "/api/post/item_list/",
+            "status": 200,
+            "bodyBytes": 0
+          },
+          {
+            "path": "/api/post/item_list/",
+            "status": 200,
+            "bodyBytes": 0
+          }
+        ]
+      }
+    }
+  ],
+  "conclusion": {
+    "extractionCompleted": true,
+    "postsFound": 0,
+    "httpToBrowserFallbackObserved": true,
+    "profileDataPresent": true,
+    "ownPostPayloadPresent": false,
+    "postListResponses": "Both runs observed two HTTP 200 /api/post/item_list/ responses with zero body bytes.",
+    "parserOmissionProven": false,
+    "loginOrChallengeBlockProven": false,
+    "deliveryReason": "Unknown; the captured platform responses expose no own-post records. The reported video count cannot create posts or establish the latest upload.",
+    "changes": "No TikTok parser, fixture, transport, retry, authentication or version changes."
+  }
+}
