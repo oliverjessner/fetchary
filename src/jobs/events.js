@@ -6,7 +6,7 @@ const { snapshotData } = require('./snapshot');
 
 const EVENT_TYPES = Object.freeze(['started', 'stateChanged', 'pausing', 'paused', 'resumed', 'cancelling',
   'cancelled', 'completed', 'failed', 'taskStarted', 'taskCompleted', 'taskFailed', 'taskCancelled',
-  'progress', 'result', 'warning']);
+  'progress', 'result', 'warning', 'taskWaiting']);
 const allEvents = Symbol('all job events');
 
 // Each notification is consumed synchronously and discarded. A small FIFO

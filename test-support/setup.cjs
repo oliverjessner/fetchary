@@ -10,3 +10,6 @@ if (!process.env.FETCHARY_TEST_HISTORY_ROOT) {
   process.env.FETCHARY_PROFILES_DIR = path.join(directory, 'profiles');
   process.once('exit', () => fs.rmSync(directory, { recursive: true, force: true }));
 }
+// Test files use independent policies. CLI subprocesses launched by one test
+// inherit its lane, while separate test workers must never share cooldowns.
+process.env.FETCHARY_LINKEDIN_STATE_DIR = path.join(process.env.FETCHARY_TEST_HISTORY_ROOT, 'limits', String(process.pid));

@@ -85,9 +85,131 @@ custom cache directory must be deployed separately and configured at runtime.
 Linux hosts also need Chrome's system libraries; Fetchary does not install
 operating-system packages.
 
+## LinkedIn request control
+
+LinkedIn website and `licdn.com` requests share one process-wide request lane
+across clients, jobs, redirects, guarded browser resources and native browser
+requests. A different profile, URL alias or transport does not reset a cooldown.
+Known optional LinkedIn Insight scripts/collect pixels are omitted before
+admission, so those resources cannot hold up an unrelated page during a
+LinkedIn pause. Other platforms keep their extraction behavior. There is no official LinkedIn API
+client or automatic pagination, scrolling, session rotation or challenge solving.
+
+```js
+const { configureLinkedIn, getLinkedInStatus, createExtractor } = require('fetchary');
+
+configureLinkedIn({ concurrency: 1, minIntervalMs: 1500 });
+const client = createExtractor({ session: 'linkedin', mode: 'http' });
+async function main() {
+    const result = await client.extractSocialInsights('https://www.linkedin.com/in/example');
+    console.log(result.followers, result.linkedin, result.cache);
+    console.log(getLinkedInStatus());
+}
+main().catch(console.error);
+```
+
+`configureLinkedIn(options)` changes the shared policy, preserving known
+cooldowns. It returns a copy of the numeric policy. Values must be safe integers;
+only `minIntervalMs` and `backoffBaseMs` may be zero. Numeric options cannot exceed
+2147483647; the smaller per-option maxima below also apply. Unknown options are rejected.
+
+| Option | Default | Meaning |
+| --- | ---: | --- |
+| `concurrency` | 1 | In-flight LinkedIn requests across operations; maximum 16. |
+| `minIntervalMs` | 1000 | Minimum interval between request admissions. |
+| `requestsPerWindow` | 30 | Admissions per rolling window; maximum 10000. |
+| `windowMs` | 60000 | Rolling request-window duration. |
+| `maxAttempts` | 3 | Initial attempt plus retries and automatic browser fallback; maximum 10. |
+| `maxRequests` | 100 | Actual transport admissions per logical extraction, including redirects/resources. |
+| `maxElapsedMs` | 120000 | Total operation budget, including waits and both transports. |
+| `backoffBaseMs` | 5000 | Initial exponential retry ceiling; equal jitter chooses 50–100% of it. |
+| `backoffCapMs` | 60000 | Ceiling for local exponential backoff; must be at least `backoffBaseMs`. |
+| `circuitThreshold` | 2 | Consecutive restrictions before the longer circuit pause. |
+| `circuitPauseMs` | 60000 | Minimum circuit pause; also used for access denial/challenges. |
+| `stateDir` | unset | Optional shared directory for process/worker-thread coordination and restart-safe cooldowns. |
+
+The numeric defaults are conservative engineering limits, not LinkedIn-published
+website quotas. `Retry-After` seconds and HTTP dates override shorter local
+backoff caps. If a server delay exceeds the remaining job budget, the operation
+finishes with its earliest known `retryAt` instead of sending early. After a
+cooldown, one recovery request is admitted before normal concurrency resumes.
+Login, permission and challenge failures are terminal for the current operation.
+Only rate limits, temporary server errors and recognized transient network
+failures qualify for bounded retries. Request timeouts and the total deadline
+can terminate retries earlier. A cache hit needs no request admission.
+
+Libraries use RAM by default. To coordinate multiple processes or worker threads,
+call `configureLinkedIn({ stateDir: '/absolute/shared/private/limits' })` in each
+participant before extraction. CLI commands use `~/.fetchary/limits` by default;
+use that same directory to coordinate with the CLI. All participants must use
+the same network limits; mismatches fail while previous leases/window entries
+are active. The directory cannot change during a process. The existing atomic
+JSON and crash-recoverable file-lock implementation stores admission timestamps,
+leases and cooldowns, without URLs, cookies or tokens. Leases expire at the
+owning operation's deadline after a crash. Corrupt state fails closed. Jobs and
+page caches themselves remain in memory. Different machines or directories do
+not share limits.
+
+The built-in guarded browser launcher skips the duplicate HTTP preflight for
+explicit LinkedIn browser mode. Custom guarded launchers retain that preflight
+for compatibility with raw-HTTP evidence fallbacks. Auto fallback replays the
+HTTP document while permitting guarded dynamic resources.
+
+LinkedIn defaults to a stable `fetchary-native` profile unless the caller
+explicitly selects a profile or rotation policy. One selected profile and cookie
+jar are retained through redirects, retries and fallback. Tracking-only `trk`,
+`trkInfo`, `trackingId`, `lipi`, fragments and profile trailing slashes share cache
+identity; hosts, locale, tabs and other query parameters remain distinct.
+
+LinkedIn callers with compatible request options share in-flight captures even
+with different AbortSignals. One cancellation detaches that caller; the shared
+transport is cancelled when all subscribers leave. `cache.deduplicated: true`
+identifies an in-flight joiner. Private clients can retain successful guarded/HTTP
+captures keyed by a digest of effective headers and cookie contents, alongside
+the effective profile and capture options. Explicit credentials never enter the
+shared completed-page cache. Native captures are only shared while in flight.
+`cacheTtlMs: 0` disables both kinds of reuse. Server cache restrictions, session
+changes, login/challenge/error documents and incomplete responses prevent reuse
+as successful cached data. Custom transports with hidden session changes still
+need a new client or `clearCache()`.
+
+LinkedIn results add `linkedin` without changing their existing data format.
+`state: 'extracted'` confirms the expected data was read; `partial` and
+`extraction_failed` distinguish incomplete/missing extraction from access errors.
+An empty collection does not prove that the account has no content. Posts cover
+only content loaded in this capture, without a claim of exhaustive history.
+Matching profile-owned Voyager feed responses can supply structured posts,
+including normalized included entities; unproven authors remain excluded.
+
+Failures distinguish `rate_limited`, `login_required`, `permission_denied`,
+`challenge`, `access_denied` (including HTTP 999), `network_error`,
+`transient_error`, `not_found`, `unknown_response`, `request_budget`,
+`retry_budget` and `deadline_exceeded`. `nextAction` explains the next step;
+`retryAt`, when known, is epoch milliseconds. `final: true` ends this operation,
+while `retryable` describes whether a later attempt can be appropriate.
+Social insights preserve their existing `blocked`/`login_required`/unavailable
+result contract; other extraction failures reject with `error.linkedin`.
+Status `0` in a failed insights result means no HTTP response was obtained for
+that operation. HTTP 200 login/challenge documents are never successful data.
+
+Diagnostics count request admissions, response statuses, failure classes,
+attempts, retries, wait duration and elapsed time. `getLinkedInStatus()` exposes
+local active/queued counts, policy, cooldown state and process-local counters;
+with file coordination it is a local view, not a distributed metrics collector.
+Job `taskWaiting` events and task `waiting` snapshots describe cooldown, request
+interval, concurrency and shared-capture waits. Waiting extractions release
+dispatch slots so other platforms can run; `running` task counts include those
+suspended extractions. Final job errors preserve safe `linkedin` details.
+
+The [implementation audit](audits/linkedin-control-2026-12-11.md) records the
+observed HTTP 999 block, tests, remaining live-access limits and the official API
+access requirements. API daily quotas and their UTC reset are not inferred for
+website traffic.
+
 ## Request profiles
 
-**All extraction methods rotate request profiles round-robin by default.** The
+**Extraction methods rotate request profiles round-robin by default, except
+LinkedIn's stable default described above.** The
 default pool contains all thirteen immutable profiles in this order:
 `notebook-1`, `notebook-2`, `notebook-3`, `desktop-1`, `desktop-2`, `desktop-3`,
 `mobile-1`, `mobile-2`, `mobile-3`, `tablet-1`, `tablet-2`, `tablet-3`,
@@ -221,8 +343,10 @@ timezone or media preferences. HTTP extraction never launches Chromium. Browser
 mode uses supported Puppeteer APIs before navigation, in isolated browser
 contexts; independent captures do not share cookies, localStorage or
 sessionStorage. Browser processes can be reused only with compatible browser-wide
-settings. Browser emulation retains Chromium and Fetchary's Node.js transport;
-it does not emulate Safari/Firefox, TLS fingerprints or unsupported client hints.
+settings. Browser emulation retains Chromium; the default guarded transport uses
+Node.js networking. Profiles do not emulate Safari/Firefox, another browser's TLS
+fingerprint or unsupported client hints. Select native Chromium networking
+separately with `browserTransport: 'native'`.
 Built-in device profiles use `en-US,en;q=0.9`, locale `en-US`, timezone `UTC`,
 `colorScheme: 'light'` and `reducedMotion: 'no-preference'`, and identify
 Fetchary in their Chromium User-Agent. `fetchary-native` preserves the earlier
@@ -425,13 +549,14 @@ envelopes with per-job sequence numbers and UTC timestamps.
 with a lightweight summary after execution and cleanup, including when tasks
 fail or the job is cancelled. Individual extraction failures do not stop other
 tasks. Invalid configuration and lifecycle operations throw validation errors.
-Pause lets active extractions finish; cancellation aborts them. There are no
-automatic retries.
+Pause lets active extractions finish; cancellation aborts them. The executor does
+not retry terminal tasks; LinkedIn transport retries follow the shared policy.
 
 Results are notifications, rather than a retained result collection. Async
 listener completion is not awaited; consumers manage their own writes and
 backpressure. Every job extraction receives an AbortSignal, so the current
-capture policy bypasses completed-capture caching and in-flight deduplication.
+capture policy bypasses completed-capture caching and in-flight deduplication,
+except for LinkedIn's cancellation-aware sharing described above.
 One `analyse` work item still shares its capture across all eleven sections.
 
 Jobs run in memory, do not survive a process restart, and have per-job
@@ -611,6 +736,7 @@ not store the report, crawl other pages, monitor the site or infer ownership.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `mode` | `'auto'` | `'auto'`, `'http'`, or `'browser'` |
+| `browserTransport` | `'guarded'` | `'guarded'` forwards browser resources through Node; `'native'` uses Chromium HTTPS networking through a validating local CONNECT proxy |
 | `consent` | `'reject'` | `'reject'`, `'accept'`, or `'off'`; generic browser consent policy |
 | `timeout` | `30000` | Positive milliseconds per request/phase |
 | `userAgent` | `'fetchary/2.0'` | Non-empty HTTP and browser user agent |
@@ -632,13 +758,31 @@ not store the report, crawl other pages, monitor the site or infer ownership.
 | `lookup` | Node DNS lookup | Trusted async DNS injection returning all `{ address, family }` records |
 
 HTTP mode returns the decoded response and never substitutes rendered HTML.
-Browser mode preserves raw bytes and rendered HTML independently; non-HTML skips
-Chromium. Auto mode tries HTTP first, then falls back for strong consent-wall evidence, an empty scripted app,
+The default guarded browser mode preserves raw bytes and rendered HTML
+independently; non-HTML skips Chromium. Auto mode tries HTTP first, then falls back for strong consent-wall evidence, an empty scripted app,
 missing selectors/lists on a scripted page, absent favicon/avatar candidates,
 or unavailable/partial insights on scripted pages. Static usable content stays
 HTTP-only. HTTP errors and recognizable access walls do not trigger a bypass.
 A fallback reuses the HTTP snapshot; a single operation launches at most one
 browser. All page/browser resources close on success or failure.
+
+Set `{ mode: 'browser', browserTransport: 'native' }` to navigate directly with
+Chromium without requiring an initial Node HTTP request. With `mode: 'auto'`,
+HTTP still runs first and only the browser fallback uses native networking.
+`mode: 'http'` keeps its existing transport regardless of `browserTransport`.
+Native browser requests, resources and redirects require HTTPS. Chromium handles
+TLS and HTTP through a temporary loopback CONNECT proxy, which validates the DNS
+destination and connects to the checked IP address without decrypting TLS.
+Native browser traffic does not use the injected `fetch` implementation.
+Each native capture owns its browser, context and proxy; none are shared with
+another capture. Imported cookies stay in that isolated context and user browser
+profiles are never opened or changed. Passive tracker analysis retains its
+guarded document-only capture policy. Native captures bypass both completed and
+in-flight page caching, including any parsed API responses.
+Native mode denies downloads, WebSocket connections and EventSource streams. Additional browser
+targets, including workers, service workers, popups and separate child-frame
+targets, are paused and rejected; creating one fails the capture. These targets
+cannot silently bypass the captured page's response budgets.
 
 `blockedResourceTypes` accepts `image`, `font`, `media`, `stylesheet`, `script`,
 `xhr`, `fetch`, `eventsource`, `websocket`, `manifest`, and `other`. It affects
@@ -830,7 +974,9 @@ storage, output and cancellation behavior.
 `session?: string` and `sessionDir?: string` are common extraction options across
 all explicit methods, dispatcher, analysis and isolated clients. They load the
 saved cookies afresh, restrict use to the login hostname or its descendants,
-bypass all capture caches and share existing scoped HTTP/cookie-context rules.
+share existing scoped HTTP/cookie-context rules. LinkedIn can share compatible
+in-flight captures and use private-client caches as described above; other
+platforms bypass authenticated capture caches.
 Extraction never changes the session file. `session` conflicts with `cookieFile`,
 `cookiesFromBrowser` and a caller Cookie header; `sessionDir` requires `session`.
 No saved session is selected implicitly, and importing the package or creating
@@ -888,7 +1034,8 @@ main().catch(console.error);
 methods, the dispatcher, analysis and isolated clients. The file is read afresh
 per operation, never modified or copied into persistent application state. An
 analysis imports it once and shares that session among its eleven extractors.
-Authenticated page captures bypass completed cache entries and in-flight work
+Outside LinkedIn's documented private-client/shared-flight behavior,
+authenticated page captures bypass completed cache entries and in-flight work
 in both global and private-client caches; `cache.ttlMs` is 0. Anonymous cache
 entries are neither overwritten nor reused for cookie-file calls.
 
@@ -1282,6 +1429,27 @@ while preserving first-discovery order and the first reference's `source`.
 Include/ignore selectors also scope script blocks; scripts outside the selection
 cannot supply metadata. Unsupported/non-HTML pages and recognized login or
 challenge pages return empty arrays. Transport errors still reject normally.
+
+Browser captures also read successful `/api/post/item_list/` JSON responses for
+a matching TikTok profile. Each returned item must prove the requested author's
+identity. Responses stay in bounded memory for the capture; headers, query
+strings and raw response bodies are not exposed in extraction output. They use
+the existing `source: 'embedded-json'` marker. This response parsing applies to
+guarded and native browser captures alike. Network JSON is ignored when
+`includeSelectors` or `ignoreSelectors` are supplied, because it cannot be
+associated with a selected DOM subtree.
+
+```js
+const result = await extractPosts('https://www.tiktok.com/@oliverjessner', {
+    mode: 'browser',
+    browserTransport: 'native',
+    cacheTtlMs: 0,
+});
+```
+
+This selects native Chromium HTTPS networking; it does not guarantee that the
+platform will expose post data or accept a session. No API endpoint is called
+independently of the requests made by the loaded page.
 
 For YouTube, a bare channel URL such as `https://www.youtube.com/@oliverjessner`
 is captured through its `/videos` tab. `requestedUrl` remains the caller's URL;
@@ -1859,7 +2027,7 @@ removed, never cached. Expired content is never silently returned on refresh
 failure. There is no stale serving, background refresh, or disk cache.
 
 `cacheTtlMs: 0` bypasses both cache lookup and in-flight work and does not replace
-an existing entry. Calls with an explicit `signal` also bypass shared caching so
+an existing entry. Outside LinkedIn, calls with an explicit `signal` also bypass shared caching so
 one caller's cancellation cannot cancel another. Clearing detaches active work
 without cancelling it; old work cannot refill the cleared cache.
 
@@ -1878,7 +2046,10 @@ Default round-robin calls normally select different profiles and therefore do
 not share captures; use a fixed profile or `profileRotation: 'off'` when you want
 repeated compatible calls to reuse one capture.
 
-Cookie-file and browser-cookie requests bypass all capture caches, including isolated clients.
+Outside LinkedIn, cookie-file and browser-cookie requests bypass all capture caches, including isolated clients.
+Native browser captures bypass completed page caches and, outside LinkedIn,
+in-flight page sharing; parsed
+API responses from those captures are never retained in a page-cache entry.
 Authorization, Cookie, and Proxy-Authorization headers bypass the shared global
 cache. Private clients isolate their authenticated entries by complete headers.
 Never change a custom transport's hidden session while retaining its entries;
@@ -1938,10 +2109,19 @@ caller-supplied headers, except the user agent. Caller headers are also scoped
 to the original origin for auxiliary and browser requests.
 Timeout and response limits also cover resource requests and decompression.
 
-Chromium requests go through guarded request interception and the same bounded
-transport; direct networking is disabled using a deny proxy and non-proxied UDP
-is disabled. Navigations and subresources receive the same URL/DNS checks.
-The proxy is a local deny endpoint, not a service or an anti-bot proxy. No proxy
+By default Chromium requests go through guarded request interception and the same
+bounded transport; direct networking is disabled using a deny proxy and
+non-proxied UDP is disabled. Navigations and subresources receive the same
+URL/DNS checks. The default proxy is a local deny endpoint. With
+`browserTransport: 'native'`, Chromium sends HTTPS through a temporary local
+CONNECT proxy that validates destinations and pins the TCP connection to the
+checked IP address. HTTP resources and redirects fail in native mode. CDP response
+data and declared Content-Length enforce resource and aggregate transfer budgets;
+the rendered HTML and retained TikTok JSON also have bounded sizes. CDP's decoded
+byte events arrive after data delivery, so Chromium may already have received
+additional bytes when an exceeded budget aborts the capture. These limits are
+not a strict cutoff before excess bytes reach Chromium. Neither local
+proxy is an external service or an anti-bot proxy. No proxy
 rotation, CAPTCHA solving, login, or headless user-agent rewriting is performed.
 Optional-cookie rejection and recognized dismissible dialogs remain in adapters.
 
@@ -1973,6 +2153,11 @@ raw URLs, headers, response bodies, stacks and arbitrary causes are not retained
 The status allowlist is HTTP 100–599 plus exactly LinkedIn's nonstandard `999`,
 including bounded nested causes. Consumers can inspect `error.status === 999`
 as an access failure; preserving it does not make the session accepted by LinkedIn.
+When a native capture rejects an additional target, its error can expose
+`targetType`: `page`, `tab`, `iframe`, `worker`, `service_worker`, `shared_worker`,
+or `other`. This diagnostic also survives authenticated error sanitization;
+target IDs, URLs and arbitrary target metadata do not. Rejected extra targets
+still fail the capture. They do not establish whether TikTok supplied post data.
 Browser captures abort Meta's optional same-platform `POST /ajax/bz` analytics
 uploads before forwarding them. This avoids Chromium's missing multipart upload
 bytes for that endpoint; other unreadable request bodies still fail normally.

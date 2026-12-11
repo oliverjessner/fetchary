@@ -1,11 +1,16 @@
 'use strict';
 
 const { validateRemoteUrl } = require('../utils/url');
-const { readResource, abortable } = require('./http');
+const { readResource, abortable, decodeBody } = require('./http');
+const { createNativeProxy } = require('./native-proxy');
+const { observeNativeResponses, createPostResponseCollector } = require('./native-responses');
+const { guardNativeTargets } = require('./native-targets');
 const { FetcharyBrowserError } = require('../errors');
 const { browserInstallHint } = require('./browser-install');
 const { launchBrowser } = require('./browser-runtime');
 const { browserRequestBodies } = require('./browser-request-body');
+const { ensureLinkedInOperation } = require('./linkedin');
+const { isLinkedInUrl, isOptionalLinkedInTelemetry } = require('./linkedin-response');
 const { isOptionalMetaTelemetry } = require('./meta-telemetry');
 const { applyBrowserProfile } = require('../profiles/browser');
 const { createConsentHandler } = require('./consent');
@@ -31,6 +36,7 @@ function browserError(message, options, cause, phase) {
     url: options.url,
     phase,
     status: cause?.status,
+    ...(cause?.linkedin ? { linkedin: cause.linkedin } : {}),
     cause,
   });
 }
@@ -74,14 +80,15 @@ class BrowserCapture {
   async _getBrowser(options) {
     // Language and certificate policy are browser-wide launch settings. Pages
     // with different values cannot share a browser process.
+    const native = options.browserTransport === 'native' && !options.passiveTrackerCapture;
     const key = JSON.stringify([options.browserLanguage || null, options.insecure !== false]);
-    let record = this.browserPool.get(key);
+    let record = native ? null : this.browserPool.get(key);
     if (!record) {
       record = { browser: null, claimed: false, closed: false };
       this.browserRecords.add(record);
-      this.browserPool.set(key, record);
+      if (!native) this.browserPool.set(key, record);
       record.promise = Promise.resolve()
-        .then(() => this.launch({ headless: true, acceptInsecureCerts: options.insecure !== false, timeout: options.timeout, signal: options.signal, args: ['--disable-background-networking', '--disable-quic', '--proxy-server=http://127.0.0.1:9', '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(options.browserLanguage ? [`--lang=${options.browserLanguage}`] : [])] }))
+        .then(() => this.launch({ headless: true, acceptInsecureCerts: options.insecure !== false, timeout: options.timeout, signal: options.signal, args: ['--disable-background-networking', '--disable-quic', `--proxy-server=${native ? options.nativeProxyUrl : 'http://127.0.0.1:9'}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(options.browserLanguage ? [`--lang=${options.browserLanguage}`] : [])] }))
         .then(browser => { record.browser = browser; return browser; })
         .catch(cause => {
           if (this.browserPool.get(key) === record) this.browserPool.delete(key);
@@ -101,11 +108,15 @@ class BrowserCapture {
   }
 
   async capture(options) {
+    const linkedInOperation = ensureLinkedInOperation(options, options.url);
+    if (linkedInOperation) options = { ...options, signal: linkedInOperation.signal(options.signal) };
+    const native = options.browserTransport === 'native' && !options.passiveTrackerCapture;
     const vendors = options.passiveTrackerCapture ? [] : this.getVendors();
     await validateRemoteUrl(options.url, options);
     const controller = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
-    const timer = setTimeout(() => controller.abort(new Error('browser capture timed out')), options.timeout + options.waitAfterLoadMs);
+    const timer = setTimeout(() => controller.abort(new Error('browser capture timed out')),
+      linkedInOperation ? Math.max(1, linkedInOperation.deadline - Date.now()) : options.timeout + options.waitAfterLoadMs);
     const abort = () => { page?.close().catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     let requestError;
@@ -113,16 +124,34 @@ class BrowserCapture {
     const activeRequests = new Set();
     let page;
     let requestBodies;
+    let nativeProxy;
+    let nativeResponses;
+    let nativeTargets;
+    const postCollector = createPostResponseCollector(options);
     let context;
     let browser;
     let navigation;
+    let navigationCapturedAt;
+    let guardedDocument;
+    const leases = new Map();
+    const observedNativeResponses = new WeakSet();
+    const releasingLeases = new Set();
+    const releaseLease = lease => {
+      const task = lease.finish(lease.failed).catch(error => { requestError ||= error; controller.abort(error); });
+      releasingLeases.add(task);
+      task.finally(() => releasingLeases.delete(task)).catch(() => {});
+    };
     let suppliedDocument = false;
     const checkRequestErrors = () => {
       if (requestError) throw browserError(`browser resource request failed for ${options.url}`, options, requestError, 'resource');
     };
     try {
       signal.throwIfAborted();
-      browser = await abortable(this._getBrowser(options), signal).catch(cause => {
+      if (native) {
+        if (new URL(options.url).protocol !== 'https:') throw browserError('native browser transport requires HTTPS', options, undefined, 'navigation');
+        nativeProxy = await createNativeProxy({ ...options, signal });
+      }
+      browser = await abortable(this._getBrowser({ ...options, signal, nativeProxyUrl: nativeProxy?.url }), signal).catch(cause => {
         throw browserError('could not launch Chromium', options, cause, 'launch');
       });
       try {
@@ -152,9 +181,31 @@ class BrowserCapture {
         });
         await abortable(pendingPage, signal);
         await applyBrowserProfile(page, options, signal);
-        if (!options.passiveTrackerCapture) requestBodies = await browserRequestBodies(page, signal);
+        if (native) {
+          const failNativeResource = error => {
+            requestError ||= browserError('native browser resource failed', options, error, 'resource');
+            controller.abort(requestError);
+          };
+          nativeTargets = await guardNativeTargets(page, { ...options, signal }, failNativeResource);
+          nativeResponses = await observeNativeResponses(page, { ...options, signal }, error => {
+            failNativeResource(error);
+          });
+        } else if (!options.passiveTrackerCapture) requestBodies = await browserRequestBodies(page, signal);
         if (typeof page.setRequestInterception === 'function') {
           await page.setRequestInterception(true);
+          if (native && linkedInOperation) {
+            page.on('response', response => {
+              const request = response.request();
+              const lease = leases.get(request);
+              if (!lease) return;
+              observedNativeResponses.add(response);
+              const error = linkedInOperation.response({ url: response.url(), status: response.status(), headers: response.headers(), document: false });
+              if (error) { lease.failed = true; requestError ||= error; controller.abort(error); }
+            });
+            const finish = request => { const lease = leases.get(request); if (lease) { leases.delete(request); releaseLease(lease); } };
+            page.on('requestfinished', finish);
+            page.on('requestfailed', request => { const lease = leases.get(request); if (lease) lease.failed = true; finish(request); });
+          }
           page.on('request', request => {
             const task = (async () => {
               try {
@@ -167,29 +218,64 @@ class BrowserCapture {
                     headers: { 'content-type': options.documentSnapshot.contentType || 'text/html',
                       'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'" } });
                 }
+                if (options.linkedInHttpSnapshot && !suppliedDocument && request.isNavigationRequest() && request.url() === options.url) {
+                  suppliedDocument = true;
+                  const snapshot = options.linkedInHttpSnapshot;
+                  return await request.respond({ status: snapshot.status, body: snapshot.rawBody,
+                    headers: snapshot.replayHeaders || { 'content-type': snapshot.contentType || 'text/html' } });
+                }
                 if (!/^https?:/.test(request.url())) {
                   if (request.isNavigationRequest()) throw new Error('unsupported navigation scheme');
+                  nativeResponses?.ignore(request.id);
                   return await request.abort();
                 }
-                if (isOptionalMetaTelemetry(request, options.url)) return await request.abort();
-                if (!request.isNavigationRequest() && (options.blockedResourceTypes || []).includes(request.resourceType?.())) return await request.abort();
-                const headersForRequest = new Headers(request.headers());
+                if (isOptionalMetaTelemetry(request, options.url) || isOptionalLinkedInTelemetry(request)
+                  || !request.isNavigationRequest() && (options.blockedResourceTypes || []).includes(request.resourceType?.())) {
+                  nativeResponses?.ignore(request.id);
+                  return await request.abort();
+                }
+                if (native) {
+                  if (new URL(request.url()).protocol !== 'https:') throw new Error('native browser transport requires HTTPS');
+                  if ((request.redirectChain?.().length || 0) > 10) throw new Error('too many redirects');
+                  await validateRemoteUrl(request.url(), { ...options, signal });
+                }
+                const originalHeaders = new Headers(request.headers());
+                const headersForRequest = new Headers(originalHeaders);
                 // Profile language defaults also belong on cross-origin
                 // subresources. Explicit caller headers remain origin-scoped.
                 if (options.resolvedProfile && !(options.scopedHeaderNames || []).includes('accept-language')) {
                   const language = new Headers(options.headers).get('accept-language');
                   if (language) headersForRequest.set('accept-language', language);
                 }
-                if (new URL(request.url()).origin === new URL(options.url).origin) {
+                if (new URL(request.url()).origin === (options.headerOrigin || new URL(options.url).origin)) {
                   for (const [name, value] of new Headers(options.headers)) headersForRequest.set(name, value);
+                } else if (native) {
+                  for (const name of options.scopedHeaderNames || []) headersForRequest.delete(name);
+                }
+                if (native) {
+                  // Preserve Chromium's native header/cookie handling whenever
+                  // origin-scoped caller settings require no actual override.
+                  const unchanged = JSON.stringify([...headersForRequest]) === JSON.stringify([...originalHeaders]);
+                  if (linkedInOperation && isLinkedInUrl(request.url())) leases.set(request, await linkedInOperation.acquire(signal));
+                  return await request.continue(unchanged ? undefined : { headers: Object.fromEntries(headersForRequest) });
                 }
                 const resource = await readResource(request.url(), { ...options, signal, followRedirects: false,
+                  linkedInDocument: request.isNavigationRequest(),
                   cookieHeaderFromBrowser: true, headers: Object.fromEntries(headersForRequest), method: request.method(), body: await requestBodies.read(request) }, options.maxResponseBytes);
+                if (linkedInOperation && request.isNavigationRequest()
+                  && (typeof page.mainFrame !== 'function' || request.frame() === page.mainFrame())) {
+                  guardedDocument = { status: resource.status, contentType: resource.contentType, rawBody: resource.body,
+                    rawHtml: decodeBody(resource.body, resource.contentType), rawFinalUrl: resource.url,
+                    rawCapturedAt: new Date().toISOString(), etag: resource.headers.get('etag'), lastModified: resource.headers.get('last-modified') };
+                }
                 transferred += resource.body.length;
                 if (transferred > options.maxResponseBytes * 4) {
                   const error = new Error('browser resource budget exceeded');
                   controller.abort(error);
                   throw error;
+                }
+                if (['xhr', 'fetch'].includes(request.resourceType?.())) {
+                  postCollector.add(request.url(), resource.status, resource.contentType, resource.body);
                 }
                 const headers = Object.fromEntries(resource.headers);
                 // Set-Cookie is not comma-joinable (Expires itself contains a
@@ -201,14 +287,21 @@ class BrowserCapture {
               } catch (error) {
                 requestError ||= error;
                 await request.abort().catch(() => {});
+                if (native || error.linkedin) controller.abort(browserError('browser resource failed', options, error, 'resource'));
               }
             })();
             activeRequests.add(task);
             task.finally(() => activeRequests.delete(task)).catch(() => {});
           });
-        } else if (options.passiveTrackerCapture || !options.allowPrivateNetwork) throw new Error('browser implementation must support guarded request interception');
+        } else if (native || options.passiveTrackerCapture || !options.allowPrivateNetwork) throw new Error('browser implementation must support guarded request interception');
         await prepareVendorPage(page, options.url, vendors);
-        navigation = await abortable(page.goto(options.url, { waitUntil: 'load', timeout: options.timeout }), signal);
+        navigation = await abortable(page.goto(options.url, { waitUntil: 'load', timeout: linkedInOperation
+          ? Math.max(1, linkedInOperation.deadline - Date.now()) : options.timeout }), signal);
+        navigationCapturedAt = new Date().toISOString();
+        if (native && linkedInOperation && navigation && !observedNativeResponses.has(navigation)) {
+          const error = linkedInOperation.response({ url: navigation.url(), status: navigation.status(), headers: navigation.headers(), document: false });
+          if (error) throw error;
+        }
         if (navigation && navigation.status() >= 400) {
           const error = new Error(`HTTP ${navigation.status()}`);
           error.status = navigation.status();
@@ -238,14 +331,38 @@ class BrowserCapture {
         if (typeof renderedHtml !== 'string' || !renderedHtml.trim()) throw new Error('invalid rendered HTML snapshot');
         browserFinalUrl = typeof page.url === 'function' ? page.url() : options.url;
         await validateRemoteUrl(browserFinalUrl, options);
+        await nativeResponses?.flush();
+        checkRequestErrors();
       } catch (cause) {
         throw browserError(`could not snapshot rendered DOM for ${options.url}`, options, cause, 'snapshot');
       }
+      let nativeDocument;
+      if (native) {
+        try {
+          if (!navigation || typeof navigation.buffer !== 'function') throw new Error('could not read native browser document');
+          const body = Buffer.from(await abortable(navigation.buffer(), signal));
+          if (body.length > options.maxResponseBytes) throw browserError('native browser resource failed', options, new Error('response exceeds maxResponseBytes'), 'resource');
+          const contentType = navigation.headers()['content-type'] || null;
+          const rawFinalUrl = navigation.url();
+          await validateRemoteUrl(rawFinalUrl, { ...options, signal });
+          nativeDocument = { status: navigation.status(), contentType, rawBody: body, rawHtml: decodeBody(body, contentType),
+            rawFinalUrl, rawCapturedAt: navigationCapturedAt, etag: null, lastModified: null };
+        } catch (error) { throw browserError('could not read native browser document', options, error, 'snapshot'); }
+      }
+      await nativeResponses?.flush();
+      checkRequestErrors();
       return {
-        renderedHtml,
+        ...(linkedInOperation && !native && !guardedDocument && !options.linkedInHttpSnapshot ? {
+          rawBody: Buffer.from(renderedHtml), rawHtml: renderedHtml, rawFinalUrl: browserFinalUrl,
+          rawCapturedAt: navigationCapturedAt, status: navigation?.status?.() ?? 200, contentType: 'text/html', etag: null, lastModified: null,
+        } : {}),
+        ...(!options.linkedInHttpSnapshot ? guardedDocument : undefined),
+        ...nativeDocument,
+        renderedHtml: nativeDocument?.contentType && !/^(?:text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(nativeDocument.contentType) ? null : renderedHtml,
         browserFinalUrl,
         renderedCapturedAt: new Date().toISOString(),
         ...(priceVisibility ? { priceVisibility } : {}),
+        ...(options.capturePostResponses ? { postResponses: nativeResponses?.postResponses || postCollector.postResponses } : {}),
         ...postLoad,
         cacheable: navigation?.status?.() !== 206 && !navigation?.headers?.()['set-cookie']
           && !/\b(?:private|no-store|no-cache)\b/i.test(navigation?.headers?.()['cache-control'] || '')
@@ -262,8 +379,13 @@ class BrowserCapture {
         try { await context.close(); } catch {}
       }
       await Promise.allSettled([...activeRequests]);
+      for (const lease of leases.values()) { lease.failed = true; releaseLease(lease); }
+      leases.clear();
+      await Promise.allSettled([...releasingLeases]);
       await requestBodies?.close();
-      if (browser && typeof browser.createBrowserContext !== 'function') {
+      await nativeResponses?.close();
+      await nativeTargets?.close();
+      if (browser && (native || typeof browser.createBrowserContext !== 'function')) {
         for (const record of this.browserRecords) {
           if (record.browser !== browser) continue;
           this.browserRecords.delete(record);
@@ -271,6 +393,7 @@ class BrowserCapture {
           try { await browser.close(); } catch {}
         }
       }
+      await nativeProxy?.close();
     }
   }
 

@@ -234,6 +234,9 @@ Tests: `test/semantic.test.js`,
 - Avatar: profile header image or matching Person/Organization image/logo.
 - Post discovery: activity/ugcPost permalinks, typed Voyager feed updates and
   their explicitly referenced normalized entities, plus scoped DOM/JSON-LD.
+  Matching profile-feed JSON observed during guarded/native browser capture can
+  supply the same typed records. Responses are bounded and author-scoped; no
+  additional API calls, scrolling or pagination are initiated by the parser.
   Profile results require an actor URL matching the person/company profile;
   opaque actor URNs and post slugs are not mapped to guessed profile names.
   Reshares, drafts and sponsored records are excluded when marked in feed data.
@@ -247,6 +250,14 @@ Tests: `test/semantic.test.js`,
   fixtures; successful live access still depends on the website's session checks.
 - Limits: no post metrics or historical comparisons. Importing a session does not
   guarantee access or add support for other metrics.
+- Requests: a shared lane coordinates HTTP/browser resources, cooldowns and
+  bounded retries. The CLI retains timing state across processes/restarts;
+  libraries can opt into the same file coordination. Results/errors expose safe
+  LinkedIn outcomes independently of HTTP status. See the
+  [request-control reference](LIBRARY.md#linkedin-request-control) and
+  [2026-12-11 audit](audits/linkedin-control-2026-12-11.md). The live saved-session
+  profile check reached HTTP 999 after a redirect; no successful live extraction
+  or genuine HTTP 429 was observed in that check.
 - Tests: `linkedin.test.js` and the reduced `social/linkedin-profile.html` fixture,
   LinkedIn avatar cases in `extract.test.js`, real
   hidden/unrelated/challenge dialog guards in `vendor-browser.test.js`.

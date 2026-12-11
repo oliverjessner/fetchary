@@ -47,7 +47,7 @@ function createJob(normalized, { execute, onTerminal = () => {}, now = () => per
     return { id: task.id, jobId: id, inputIndex: task.inputIndex, extractionIndex: task.extractionIndex, workIndex: task.workIndex,
       url: safeUrl(task.url), extractionType: task.extractionType, status: task.status, startedAt: task.startedAt,
       finishedAt: task.finishedAt, durationMs: task.status === 'running' ? Math.max(0, now() - task.startedMs) : task.durationMs,
-      ...(task.error ? { error: snapshot(task.error) } : {}) };
+      ...(task.error ? { error: snapshot(task.error) } : {}), ...(task.waiting ? { waiting: snapshot(task.waiting) } : {}) };
   }
   function progress() { events.emit('progress', getProgress()); }
   function transition(next) {
@@ -66,6 +66,7 @@ function createJob(normalized, { execute, onTerminal = () => {}, now = () => per
     task.durationMs = wasRunning ? Math.max(0, now() - task.startedMs) : 0;
     if (wasRunning) { durationTotal += task.durationMs; settledStarted++; }
     task.error = normalizeJobError(undefined, { cancelled: true });
+    task.waiting = undefined;
     task.options = undefined;
     events.emit('taskCancelled', taskSnapshot(task), task.id);
     progress();
@@ -137,7 +138,7 @@ function createJob(normalized, { execute, onTerminal = () => {}, now = () => per
     }
     requestCancellation();
   }
-  async function run(task) {
+  async function run(task, releaseWhileWaiting) {
     // A lifecycle listener may have cancelled while the executor's slot was
     // reserved. Such tasks never enter the extraction pipeline.
     if (status !== 'running' || controller.signal.aborted) return { undispatched: true };
@@ -150,7 +151,13 @@ function createJob(normalized, { execute, onTerminal = () => {}, now = () => per
     if (status !== 'running' && controller.signal.aborted) return { cancelled: true };
     try {
       signal.throwIfAborted();
-      const result = await executeTask(task, signal);
+      const wait = async (pending, waiting) => {
+        task.waiting = waiting;
+        events.emit('taskWaiting', { ...taskSnapshot(task), waiting: snapshot(waiting) }, task.id);
+        try { return await releaseWhileWaiting(pending); }
+        finally { task.waiting = undefined; }
+      };
+      const result = await executeTask(task, signal, wait);
       if (signal.aborted || status === 'cancelling') return { cancelled: true };
       return { result };
     } catch (error) { return signal.aborted || status === 'cancelling' ? { cancelled: true } : { failed: true, error }; }
@@ -166,6 +173,7 @@ function createJob(normalized, { execute, onTerminal = () => {}, now = () => per
     durationTotal += task.durationMs; settledStarted++;
     counts.running--; task.status = failed ? 'failed' : 'completed'; counts[task.status]++;
     if (failed) task.error = normalizeJobError(error);
+    task.waiting = undefined;
     task.options = undefined;
     events.batch(() => {
       events.emit(failed ? 'taskFailed' : 'taskCompleted', taskSnapshot(task), task.id);
@@ -176,7 +184,7 @@ function createJob(normalized, { execute, onTerminal = () => {}, now = () => per
     });
   }
   const executor = createExecutor({ concurrency,
-    canDispatch: () => status === 'running' && !fatalError && !cancellationRequested && counts.pending > 0,
+    canDispatch: resuming => resuming ? !TERMINAL.has(status) : status === 'running' && !fatalError && !cancellationRequested && counts.pending > 0,
     take() { while (cursor < tasks.length) { const task = tasks[cursor++]; if (task.status === 'pending') return task; } },
     run, settled, idle, fatal });
 

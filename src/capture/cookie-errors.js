@@ -23,11 +23,21 @@ const SAFE_REASONS = new Set([
   'url must use http or https without embedded credentials',
   'could not read complete browser request body',
   'browser implementation must support guarded request interception',
+  'native browser transport requires HTTPS',
+  'native browser transport requires a CDP session',
+  'could not read native browser document',
+  'native browser resource request failed',
+  'native browser transport requires browser target interception',
+  'native browser capture does not support additional targets',
+  'native browser capture does not support WebSockets',
+  'native browser capture does not support EventSource streams',
+  'browser request metadata budget exceeded',
   'could not import saved session into the browser context',
   'could not import browser cookies into the browser context',
   'could not import cookieFile into the browser context',
 ]);
 const SAFE_PHASES = new Set(['launch', 'navigation', 'post-load-wait', 'snapshot', 'cookies', 'resource', 'install']);
+const SAFE_TARGET_TYPES = new Set(['page', 'tab', 'iframe', 'worker', 'service_worker', 'shared_worker', 'other']);
 const SAFE_CODES = new Set([
   'ENOTFOUND', 'EAI_AGAIN', 'EAI_FAIL', 'EAI_NODATA', 'ECONNRESET', 'ECONNREFUSED',
   'ETIMEDOUT', 'ESOCKETTIMEDOUT', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH', 'ABORT_ERR',
@@ -49,7 +59,7 @@ function sanitizeCookieError(error) {
   ]) {
     if (error instanceof Candidate) { Type = Candidate; message = description; break; }
   }
-  let reason; let status; let phase; let code; let timedOut = false; let aborted = false;
+  let reason; let status; let phase; let code; let targetType; let timedOut = false; let aborted = false;
   let current = error;
   const seen = new Set();
   while (current && typeof current === 'object' && seen.size < 8 && !seen.has(current)) {
@@ -58,6 +68,7 @@ function sanitizeCookieError(error) {
     const candidateStatus = read(current, 'status');
     const candidatePhase = read(current, 'phase');
     const candidateCode = read(current, 'code');
+    const candidateTargetType = read(current, 'targetType');
     timedOut ||= read(current, 'name') === 'TimeoutError';
     aborted ||= read(current, 'name') === 'AbortError';
     if (reason === undefined && SAFE_REASONS.has(candidateReason)) reason = candidateReason;
@@ -65,6 +76,7 @@ function sanitizeCookieError(error) {
       && (candidateStatus >= 100 && candidateStatus <= 599 || candidateStatus === 999)) status = candidateStatus;
     if (phase === undefined && SAFE_PHASES.has(candidatePhase)) phase = candidatePhase;
     if (code === undefined && SAFE_CODES.has(candidateCode)) code = candidateCode;
+    if (targetType === undefined && SAFE_TARGET_TYPES.has(candidateTargetType)) targetType = candidateTargetType;
     current = read(current, 'cause');
   }
   if (reason === undefined && timedOut) reason = 'request timed out';
@@ -77,6 +89,9 @@ function sanitizeCookieError(error) {
   if (status !== undefined) safe.status = status;
   if (phase !== undefined) safe.phase = phase;
   if (code !== undefined) safe.code = code;
+  if (targetType !== undefined) safe.targetType = targetType;
+  const linkedin = require('./linkedin').safeLinkedInState(read(error, 'linkedin'));
+  if (linkedin) safe.linkedin = linkedin;
   if (read(error, 'cause') !== undefined && (reason !== undefined || code !== undefined)) {
     const cause = new Error(reason || 'request failed');
     if (code !== undefined) cause.code = code;

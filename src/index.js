@@ -27,6 +27,8 @@ exports.extractProfilePicture = extraction.extractProfilePicture;
 exports.extractSocialInsights = extraction.extractSocialInsights;
 exports.createExtractor = extraction.createExtractor;
 exports.clearCache = extraction.clearCache;
+exports.configureLinkedIn = options => require('./capture/linkedin').sharedLinkedInCoordinator.configure(options);
+exports.getLinkedInStatus = () => require('./capture/linkedin').sharedLinkedInCoordinator.status();
 exports.listProfiles = require('./profiles').listProfiles;
 exports.getProfile = require('./profiles').getProfile;
 exports.createProfile = require('./profiles').createProfile;

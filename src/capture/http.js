@@ -5,6 +5,8 @@ const https = require('node:https');
 const zlib = require('node:zlib');
 const { validateRemoteUrl } = require('../utils/url');
 const { FetcharyFetchError, FetcharyValidationError } = require('../errors');
+const { ensureLinkedInOperation } = require('./linkedin');
+const { isLinkedInUrl } = require('./linkedin-response');
 // Only sockets established by this transport enter these pools. Keep trusted
 // local development and unverified TLS separate from their strict counterparts.
 const agents = new Map([false, true].map(trusted => [trusted, {
@@ -14,11 +16,17 @@ const agents = new Map([false, true].map(trusted => [trusted, {
 }]));
 
 function abortable(promise, signal) {
-  if (signal.aborted) return Promise.reject(signal.reason);
+  const pending = Promise.resolve(promise);
+  if (signal.aborted) {
+    // The operation may already have started before this helper was called.
+    // Observe its eventual failure even though the caller sees cancellation.
+    pending.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
-    Promise.resolve(promise).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
 
@@ -108,10 +116,32 @@ async function readResource(url, options, maxBytes = options.maxResponseBytes) {
         headers.delete('cookie');
         if (value) headers.set('cookie', value);
       }
-      options.observeResource?.({ phase: 'request' });
-      response = await abortable(options.fetch
-        ? options.fetch(checked.url.href, { headers: Object.fromEntries(headers), redirect: 'manual', signal, method, ...(body ? { body } : {}) })
-        : nativeResponse(checked.url, { headers: Object.fromEntries(headers), method, body, allowPrivateNetwork: options.allowPrivateNetwork, insecure: options.insecure }, signal, checked.addresses), signal);
+      const operation = ensureLinkedInOperation(options, checked.url.href);
+      const coordinated = operation && isLinkedInUrl(checked.url.href);
+      let payload;
+      const send = async requestSignal => {
+        // Waiting for the shared lane is part of the operation deadline, rather
+        // than the timeout of a request which has not been sent yet.
+        if (coordinated) clearTimeout(timer);
+        const requestTimer = coordinated ? setTimeout(() => controller.abort(new Error('request timed out')), options.timeout) : null;
+        try {
+          options.observeResource?.({ phase: 'request' });
+          response = await abortable(options.fetch
+            ? options.fetch(checked.url.href, { headers: Object.fromEntries(headers), redirect: 'manual', signal: requestSignal, method, ...(body ? { body } : {}) })
+            : nativeResponse(checked.url, { headers: Object.fromEntries(headers), method, body, allowPrivateNetwork: options.allowPrivateNetwork, insecure: options.insecure }, requestSignal, checked.addresses), requestSignal);
+          if (!response || !Number.isInteger(response.status)) throw new Error('fetch returned an invalid response');
+          if (!coordinated) return response;
+          const responseHeaders = response.headers instanceof Headers ? response.headers : new Headers();
+          payload = await abortable(readBody({ body: response.body, arrayBuffer: () => response.arrayBuffer(), headers: responseHeaders }, maxBytes, requestSignal, options.observeResource), requestSignal);
+          return { body: payload, url: response.url || checked.url.href, status: response.status, headers: responseHeaders,
+            document: !options.cookieHeaderFromBrowser || options.linkedInDocument === true };
+        } finally {
+          if (requestTimer) clearTimeout(requestTimer);
+          if (coordinated) { response?.close?.(); await response?.body?.cancel?.().catch(() => {}); }
+        }
+      };
+      if (coordinated) { clearTimeout(timer); await operation.request(checked.url.href, signal, send); }
+      else await send(signal);
       if (!response || !Number.isInteger(response.status)) throw new Error('fetch returned an invalid response');
       if (response.url && response.url !== checked.url.href) await abortable(validateRemoteUrl(response.url, options), signal);
       // Apply response cookies before computing the next redirect's header.
@@ -131,7 +161,7 @@ async function readResource(url, options, maxBytes = options.maxResponseBytes) {
       }
       if (options.followRedirects !== false && (response.status < 200 || response.status >= 300)) throw new FetcharyFetchError(`fetch failed with HTTP ${response.status}`, { url, status: response.status });
       const responseHeaders = response.headers instanceof Headers ? response.headers : new Headers();
-      const payload = await abortable(readBody({ body: response.body, arrayBuffer: () => response.arrayBuffer(), headers: responseHeaders }, maxBytes, signal, options.observeResource), signal);
+      payload ??= await abortable(readBody({ body: response.body, arrayBuffer: () => response.arrayBuffer(), headers: responseHeaders }, maxBytes, signal, options.observeResource), signal);
       signal.throwIfAborted();
       return { body: payload, url: response.url || checked.url.href, status: response.status, headers: responseHeaders,
         contentType: responseHeaders.get('content-type') || null };
@@ -159,6 +189,7 @@ async function captureHttp(options) {
     requestedUrl: options.url, rawFinalUrl: response.url, status: response.status, contentType: response.contentType,
     rawBody: response.body, rawHtml: decodeBody(response.body, response.contentType), rawCapturedAt: new Date().toISOString(),
     etag: response.headers.get('etag'), lastModified: response.headers.get('last-modified'),
+    replayHeaders: Object.fromEntries(['content-type', 'content-security-policy', 'referrer-policy'].filter(name => response.headers.has(name)).map(name => [name, response.headers.get(name)])),
     cacheable: response.status !== 206 && !response.headers.get('content-range') && !response.headers.get('set-cookie')
       && !/\b(?:private|no-store|no-cache)\b/i.test(response.headers.get('cache-control') || ''),
   };

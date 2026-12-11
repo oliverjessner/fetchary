@@ -389,8 +389,10 @@ Error codes distinguish `VALIDATION_ERROR`, `HTTP_ERROR`, `BROWSER_ERROR`,
 `DNS_ERROR`, `TIMEOUT`, `RESOURCE_LIMIT`, `CANCELLED`, `AUTHENTICATION_ERROR`,
 `ACCESS_RESTRICTED`, `EXTRACTION_ERROR` and `FATAL_JOB_ERROR`. A 401 is an
 authentication failure; 403 and 429 are access restrictions. No task is
-automatically retried, and the initial implementation reports `retryable: false`
-rather than promising a successful retry. Existing extraction methods keep
+automatically retried by the executor; `retryable: false` describes that final
+task failure. LinkedIn transport retries are bounded before a task settles and
+safe `error.linkedin` fields distinguish rate limiting, login, permission,
+challenge, denial and budget failures. Existing extraction methods keep
 their existing error classes and behavior outside jobs.
 
 The final summary contains aggregate information:
@@ -472,8 +474,16 @@ while keeping stable IDs, extraction work items, progress and result events.
 A future crawler can create explicit work items and use the same extraction
 entry point, rather than duplicating Fetchary's transport or browser pipeline.
 
-Concurrency is bounded per job, not globally across jobs. Persistent queues,
+Concurrency is bounded per job. LinkedIn additionally shares request limits
+across jobs and clients; optional file coordination covers independent processes.
+`taskWaiting` events and `getTasks()[i].waiting` describe its suspended requests,
+including `reason` and `retryAt` (epoch milliseconds, or null when unknown).
+These waits release dispatch slots for other work. Running task counts can
+therefore include more items than the dispatch concurrency. Job pause/cancel and
+terminal-result contracts still apply. See [LinkedIn control](LIBRARY.md#linkedin-request-control).
+
+Persistent queues,
 distributed execution, scheduling, recursive crawling, adaptive concurrency,
-domain rate limits and automatic retries remain separate features. Callers must
+general domain rate limits and general automatic retries remain separate features. Callers must
 currently supply the complete finite work list and explicitly control when jobs
 start, pause, resume or cancel.

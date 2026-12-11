@@ -1,3 +1,15 @@
+# Unreleased
+
+- Coordinate LinkedIn request concurrency, spacing, budgets, Retry-After, jittered retries and recovery probes across HTTP/browser paths and jobs. Retain CLI cooldowns across processes/restarts, expose policy configuration and safe outcomes, share compatible captures, reuse fallback documents and read matching Voyager feed responses. Add deterministic, process and Chromium regressions; live access remains blocked by observed HTTP 999.
+
+- Add opt-in native Chromium HTTPS networking with `browserTransport: 'native'` and `--browser-transport native`, retaining destination validation through a local CONNECT proxy. Explicit native browser captures do not require an initial Node HTTP request.
+- Read matching TikTok user-post JSON responses during browser capture, in memory, alongside existing HTML sources. Preserve author matching, selector scopes, unknown fields and discovery order; no scrolling or pagination is added.
+- Try other validated DNS addresses when a native CONNECT connection fails, keeping destination validation and a shared connection timeout.
+- Configure tab targets through AutoAttach without sending renderer Runtime commands to them; resume the attached page target separately.
+- Fix browser-level AutoAttach filters that allowed both tab and page targets and caused Chromium to abort before navigation. Attach pages through their tab targets instead.
+- Add safe failure details to CLI `--verbose` output, including recognized browser/network reasons and protocol operations. Preserve default JSON error fields, exit codes and authenticated error redaction.
+- Prevent unhandled protocol rejections when a native capture aborts: cancel the owning capture without sending a redundant target-close command afterward, and consume pending operation failures during cancellation. Report only an allowlisted rejected target type in diagnostics.
+
 # 3.2.0
 
 - Add YouTube videos and Shorts to `extractPosts()`, including proven channel ownership, titles/descriptions, declared previews and available absolute publication timestamps. Read bare channel URLs through their Videos tab using the existing capture path; preserve discovery order and unknown dates.

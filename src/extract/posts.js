@@ -30,6 +30,20 @@ function postLinks(document, pageUrl, options = {}) {
       if (hint.test(element.textContent)) adapter.read(parsed.root, ctx.forPlatform(platform));
     }
   }
+  // Network records cannot prove a DOM selector scope. Only use the captured
+  // profile's own response data while the final page still identifies it.
+  if (Array.isArray(options.postResponses) && !options.includeSelectors?.length && !options.ignoreSelectors?.length
+    && ctx.target.platform === 'tiktok' && ctx.target.kind === 'profile' && ctx.target.author
+    && ctx.profileUrlAuthor('tiktok', pageUrl) === ctx.target.author) {
+    const adapter = require('./posts/tiktok');
+    for (const response of options.postResponses.slice(0, 16)) adapter.readPostResponse(response, ctx.forPlatform('tiktok'));
+  }
+  if (Array.isArray(options.postResponses) && !options.includeSelectors?.length && !options.ignoreSelectors?.length
+    && ctx.target.platform === 'linkedin' && ctx.target.kind === 'profile' && ctx.target.author
+    && ctx.profileUrlAuthor('linkedin', pageUrl) === ctx.target.author) {
+    const adapter = require('./posts/linkedin');
+    for (const response of options.postResponses.slice(0, 16)) adapter.read(response, ctx.forPlatform('linkedin'));
+  }
   return ctx.results;
 }
 

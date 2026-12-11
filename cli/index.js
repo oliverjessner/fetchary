@@ -5,6 +5,7 @@ const pkg = require('../package.json');
 const { listItems, listCaptureOptions } = require('./list');
 const { prepareOutput, saveOutput } = require('./output');
 const { historyFile, readHistory, recordHistory, historyItems } = require('./history');
+const { errorDiagnostics } = require('./error-diagnostics');
 const types = ['text','html','favicon','images','videos','posts','avatar','selector','social-links','social-insights','emails','telephone','links','documents','metadata','structured-data','tracker-intelligence','price'];
 const HELP = `Fetchary ${pkg.version} — Extract what matters.
 
@@ -45,6 +46,8 @@ Options:
   --list                         Print URLs/selected values, one per line
   --binary                       Write favicon bytes to stdout (favicon only)
   --mode auto|http|browser        Capture strategy (default: auto, HTTP first)
+  --browser-transport guarded|native  Browser networking (default: guarded)
+  --linkedin-policy <file>        JSON limits for the shared LinkedIn request lane
   --consent reject|accept|off     Cookie consent policy (default: reject)
   --timeout <ms>                 Request timeout (default: 30000)
   --user-agent <text>            Request user agent
@@ -145,7 +148,7 @@ Compatibility aliases:
   fetchary profile-picture <url>
 `;
 const flags = new Set(['json','list','binary','all','details','deobfuscate','no-stylesheets','youtube','follower','posts','urls-only','exclude-metadata','duplicates','quiet','verbose','no-color','allow-private-network','insecure','secure','help','version','text','no-history']);
-const values = new Set(['mode','consent','timeout','user-agent','profile','profiles','profile-rotation','profile-dir','file','wait-after-load','max-response-bytes','cookies','cookies-from-browser','browser-profile','session','session-dir','selector','product-selector','price-selector','country','language','attribute','format','platform','default-country','domain','filepath']);
+const values = new Set(['mode','browser-transport','linkedin-policy','consent','timeout','user-agent','profile','profiles','profile-rotation','profile-dir','file','wait-after-load','max-response-bytes','cookies','cookies-from-browser','browser-profile','session','session-dir','selector','product-selector','price-selector','country','language','attribute','format','platform','default-country','domain','filepath']);
 const repeated = new Set(['include-selector','ignore-selector','source','block-resource-type']);
 function invalid(message) { throw new api.FetcharyValidationError(message); }
 
@@ -249,7 +252,7 @@ async function execute(argv, io, state) {
     if (options.binary && (options.list || options['urls-only'])) invalid('--binary conflicts with --list/--urls-only');
     const list = !options.json && (options.list || options['urls-only'] || type === 'favicon' && options.all);
     const settings = { ...(io.options || {}), type };
-    for (const [key, name] of Object.entries({ binary:'binary', details:'details', deobfuscate:'deobfuscate', country:'country', language:'language', mode:'mode', consent:'consent', timeout:'timeout', 'user-agent':'userAgent', 'wait-after-load':'waitAfterLoad', 'max-response-bytes':'maxResponseBytes', 'block-resource-type':'blockedResourceTypes', cookies:'cookieFile', 'cookies-from-browser':'cookiesFromBrowser', 'browser-profile':'browserProfile', session:'session', 'session-dir':'sessionDir', selector:'selector', 'product-selector':'productSelector', 'price-selector':'priceSelector', all:'all', attribute:'attribute', format:'format', platform:'platform', 'default-country':'defaultCountry', 'allow-private-network':'allowPrivateNetwork', insecure:'insecure', 'include-selector':'includeSelectors', 'ignore-selector':'ignoreSelectors', source:'sources' })) {
+    for (const [key, name] of Object.entries({ binary:'binary', details:'details', deobfuscate:'deobfuscate', country:'country', language:'language', mode:'mode', 'browser-transport':'browserTransport', consent:'consent', timeout:'timeout', 'user-agent':'userAgent', 'wait-after-load':'waitAfterLoad', 'max-response-bytes':'maxResponseBytes', 'block-resource-type':'blockedResourceTypes', cookies:'cookieFile', 'cookies-from-browser':'cookiesFromBrowser', 'browser-profile':'browserProfile', session:'session', 'session-dir':'sessionDir', selector:'selector', 'product-selector':'productSelector', 'price-selector':'priceSelector', all:'all', attribute:'attribute', format:'format', platform:'platform', 'default-country':'defaultCountry', 'allow-private-network':'allowPrivateNetwork', insecure:'insecure', 'include-selector':'includeSelectors', 'ignore-selector':'ignoreSelectors', source:'sources' })) {
       if (options[key] !== undefined) settings[name] = ['timeout','maxResponseBytes'].includes(name) ? Number(options[key]) : options[key];
     }
     if (options.secure) settings.insecure = false;
@@ -265,6 +268,14 @@ async function execute(argv, io, state) {
     if (options['profile-rotation'] !== undefined) settings.profileRotation = options['profile-rotation'];
     if (options['profile-dir'] !== undefined) settings.profileDir = options['profile-dir'];
     const { createProfileManager, profileManagerOption } = require('../src/profiles');
+    require('../src/capture/linkedin').enableLinkedInPersistence();
+    if (options['linkedin-policy']) {
+      let policy;
+      try { policy = await require('../src/profiles/storage').readJson(options['linkedin-policy'], { maxBytes: 16 * 1024 }); }
+      catch { invalid('could not read LinkedIn policy; provide a JSON object of at most 16 KiB'); }
+      if (policy && Object.hasOwn(policy, 'stateDir')) invalid('LinkedIn policy files cannot change the coordination directory; use FETCHARY_LINKEDIN_STATE_DIR consistently');
+      api.configureLinkedIn(policy);
+    }
     settings[profileManagerOption] ||= createProfileManager({ persistent: true, profileDir: options['profile-dir'] ?? io.profileDir });
     const captureOptions = list ? listCaptureOptions(settings) : settings;
     if (options.verbose && !options.quiet) stderr.write(`${type === 'analyse' ? 'Analysing website' : `Extracting ${type}`} (${settings.mode || 'auto'})\n`);
@@ -290,7 +301,9 @@ async function execute(argv, io, state) {
     }
     return 0;
   } catch (error) {
-    stderr.write(options.json ? `${JSON.stringify({ error: error.name, message: error.message })}\n` : `Error: ${error.message}\n`);
+    const diagnostics = options.verbose ? errorDiagnostics(error) : {};
+    stderr.write(options.json ? `${JSON.stringify({ error: error.name, message: error.message, ...diagnostics })}\n` : `Error: ${error.message}\n`);
+    if (options.verbose && !options.json && Object.keys(diagnostics).length) stderr.write(`Details: ${JSON.stringify(diagnostics)}\n`);
     if (error instanceof api.FetcharyValidationError) return 2;
     if (error instanceof api.FetcharyFetchError) return 3;
     if (error instanceof api.FetcharyBrowserError) return 4;

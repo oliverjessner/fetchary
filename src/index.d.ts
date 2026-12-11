@@ -27,6 +27,30 @@ type CountryCode =
 
 export type ExtractionType = 'text' | 'html' | 'favicon' | 'images' | 'videos' | 'posts' | 'avatar' | 'selector' | 'social-links' | 'social-insights' | 'emails' | 'telephone' | 'links' | 'documents' | 'metadata' | 'structured-data' | 'tracker-intelligence' | 'price';
 export type CaptureMode = 'auto' | 'http' | 'browser';
+export type BrowserTransport = 'guarded' | 'native';
+export type LinkedInPolicy = {
+  concurrency: number; minIntervalMs: number; requestsPerWindow: number; windowMs: number;
+  maxAttempts: number; maxRequests: number; maxElapsedMs: number; backoffBaseMs: number;
+  backoffCapMs: number; circuitThreshold: number; circuitPauseMs: number;
+};
+export type LinkedInOutcome = {
+  state: 'extracted' | 'partial' | 'extraction_failed' | 'rate_limited' | 'transient_error' | 'network_error'
+    | 'login_required' | 'permission_denied' | 'challenge' | 'access_denied' | 'not_found' | 'unknown_response'
+    | 'request_budget' | 'deadline_exceeded' | 'retry_budget';
+  status?: number; final: boolean; retryable?: boolean; nextAction?: string;
+  /** Epoch milliseconds; never inferred from API daily resets for website requests. */
+  retryAt?: number;
+  requests: number; attempts: number; retries: number; waitMs: number; durationMs: number;
+  responses?: Record<string, number>; failureClasses?: Record<string, number>;
+};
+/** Process-wide configuration; does not reset a known cooldown. stateDir opts libraries into cross-process coordination. */
+export declare function configureLinkedIn(options: Partial<LinkedInPolicy> & { stateDir?: string }): LinkedInPolicy;
+export declare function getLinkedInStatus(): {
+  scope: 'linkedin-web'; coordination: 'memory' | 'file'; policy: LinkedInPolicy;
+  active: number; queued: number; state: 'ready' | 'cooldown' | 'half_open'; retryAt: number | null;
+  counters: { requests: number; retries: number; waits: number; waitMs: number; failures: Record<string, number>;
+    extractions: number; extractionFailures: number; cacheHits: number };
+};
 export type BuiltInProfileId = 'notebook-1' | 'notebook-2' | 'notebook-3' | 'desktop-1' | 'desktop-2' | 'desktop-3' | 'mobile-1' | 'mobile-2' | 'mobile-3' | 'tablet-1' | 'tablet-2' | 'tablet-3' | 'fetchary-native';
 export type ProfileCategory = 'notebook' | 'desktop' | 'mobile' | 'tablet' | 'native' | 'custom';
 export type ProfileRotationStrategy = 'round-robin' | 'random' | 'off';
@@ -92,19 +116,21 @@ export type CaptureBrowser = {
   close(): Promise<void>;
 };
 export type ExtractionOptions = ProfileOptions & {
-  /** Use cookies explicitly saved by login(); authenticated captures bypass caches. */
+  /** Use cookies explicitly saved by login(). LinkedIn can reuse private client captures. */
   session?: string;
   /** Default ~/.fetchary/sessions; requires session for extraction. */
   sessionDir?: string;
   mode?: CaptureMode;
+  /** Default guarded. Native uses Chromium HTTPS networking through a validating CONNECT proxy. */
+  browserTransport?: BrowserTransport;
   /** Default reject; accept requires explicit selection; off disables generic consent handling. */
   consent?: ConsentMode;
   timeout?: number;
   userAgent?: string;
   headers?: HeadersInit;
-  /** Read-only Netscape/JSON cookie export. Cookie-file captures bypass all page caches. */
+  /** Read-only Netscape/JSON cookie export. LinkedIn private-client caches include cookie contents in their identity. */
   cookieFile?: string;
-  /** Read relevant cookies from Chrome on macOS; disables page caching. Conflicts with cookieFile. */
+  /** Read relevant cookies from Chrome on macOS. Conflicts with cookieFile. */
   cookiesFromBrowser?: 'chrome';
   /** Chrome profile directory name (default: Default) or absolute profile directory path. */
   browserProfile?: string;
@@ -145,8 +171,10 @@ export type ExtractionMetadata = {
   /** Time this extraction result was produced. */
   extractedAt: string;
   captureMode: 'http' | 'browser'; status: number; contentType: string | null;
-  dismissedOverlays: string[]; consent: ConsentMetadata; cache: { hit: boolean; ageMs: number; ttlMs: number };
+  dismissedOverlays: string[]; consent: ConsentMetadata; cache: { hit: boolean; ageMs: number; ttlMs: number; deduplicated?: boolean };
   profile: ProfileMetadata;
+  /** Added for LinkedIn requests; distinguishes usable data from reachable but incomplete content. */
+  linkedin?: LinkedInOutcome;
 };
 export type ExtractionResult<T, K extends ExtractionType = ExtractionType> = ExtractionMetadata & { type: K; data: T };
 export type ContentResult<K extends 'text' | 'html' = 'text' | 'html'> = ExtractionResult<string, K> & { content: string; format: K };
@@ -334,8 +362,9 @@ export type JobError = {
   message: string;
   status?: number;
   phase?: 'launch' | 'navigation' | 'post-load-wait' | 'snapshot' | 'cookies';
-  /** The initial executor performs no automatic retries. */
+  /** The job executor does not retry completed tasks; LinkedIn transport retries are bounded internally. */
   retryable: false;
+  linkedin?: LinkedInOutcome;
 };
 export type JobProgressCounts = {
   total: number; pending: number; running: number; completed: number; failed: number; cancelled: number;
@@ -365,7 +394,9 @@ export type JobTask = {
   status: JobTaskStatus;
   startedAt: string | null; finishedAt: string | null; durationMs: number | null;
   error?: JobError;
+  waiting?: JobWaiting;
 };
+export type JobWaiting = { state: 'waiting'; reason: 'cooldown' | 'concurrency' | 'request_interval' | 'shared_capture'; retryAt: number | null };
 export type JobStatusSnapshot = {
   id: JobId; name?: string; status: JobStatus;
   createdAt: string; startedAt: string | null; finishedAt: string | null;
@@ -396,6 +427,7 @@ export type JobEventMap = {
   cancelling: JobStatusSnapshot;
   cancelled: JobSummary; completed: JobSummary; failed: JobSummary;
   taskStarted: JobTask & { status: 'running' };
+  taskWaiting: JobTask & { waiting: JobWaiting };
   taskCompleted: JobTask & { status: 'completed' };
   taskFailed: JobTask & { status: 'failed'; error: JobError };
   taskCancelled: JobTask & { status: 'cancelled'; error: JobError };
@@ -483,8 +515,12 @@ export declare function listSessions(options?: SessionOptions): Promise<SessionI
 export declare function logout(session: string, options?: SessionOptions): Promise<{ session: string; removed: boolean }>;
 export type BulkLogoutResult = { removed: number; failed: number; sessions: Array<{ session: string; removed: boolean; error?: string }> };
 export declare function logout(selection: string[] | { domain: string }, options?: SessionOptions): Promise<BulkLogoutResult>;
-export declare class FetcharyError extends Error { url?: string }
+export declare class FetcharyError extends Error { url?: string; linkedin?: LinkedInOutcome }
 export declare class FetcharyValidationError extends FetcharyError {}
 export declare class FetcharyFetchError extends FetcharyError { status?: number }
-export declare class FetcharyBrowserError extends FetcharyError { phase?: string; status?: number }
+export declare class FetcharyBrowserError extends FetcharyError {
+  phase?: string;
+  status?: number;
+  targetType?: 'page' | 'tab' | 'iframe' | 'worker' | 'service_worker' | 'shared_worker' | 'other';
+}
 export declare class FetcharyNotFoundError extends FetcharyError {}

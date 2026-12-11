@@ -101,7 +101,8 @@ does not install operating-system packages.
 
 ## Request profiles
 
-**Round-robin rotation is enabled by default.** Each independent extraction or
+**Round-robin rotation is enabled by default, except for LinkedIn's stable
+`fetchary-native` default.** Each independent extraction or
 `analyse` operation reserves the next profile. A profile stays fixed throughout
 HTTP capture, browser fallback, redirects, subresources and all eleven analysis
 sections. Rotation never reacts to access restrictions, CAPTCHA, HTTP 401/403/429
@@ -249,8 +250,10 @@ HTTP mode applies only the User-Agent and supported HTTP headers; it cannot
 emulate a physical viewport, touch input, scale, timezone or media preferences
 and never starts Chromium. Browser mode applies supported Puppeteer settings
 before navigation, in an isolated browser context. Emulation keeps the underlying
-Chromium engine and Node.js network transport. It does not turn Chromium into
-Safari/Firefox or change TLS/network fingerprints.
+Chromium engine; the default guarded browser transport uses Node.js networking.
+Selecting a profile does not turn Chromium into Safari/Firefox or reproduce
+another browser's TLS/network fingerprint. Native browser networking is selected
+separately with `--browser-transport native`.
 
 JSON extraction results and analysis diagnostics contain the selected `profile`,
 including configured viewport and `applied`/`ignored` property names. HTTP results
@@ -567,6 +570,7 @@ fetchary extract posts https://www.threads.com/@oliverjessner --mode browser --w
 fetchary extract posts https://x.com/oliverjessner --list
 fetchary extract posts https://www.instagram.com/oliverjessner/
 fetchary extract posts https://www.tiktok.com/@oliverjessner
+fetchary extract posts https://www.tiktok.com/@oliverjessner --mode browser --browser-transport native --json
 fetchary extract posts https://www.youtube.com/@oliverjessner --list
 fetchary extract posts https://www.linkedin.com/in/oliverjessner/recent-activity/all --mode browser
 fetchary extract posts https://example.com --include-selector main --ignore-selector footer --list
@@ -638,6 +642,21 @@ typed LinkedIn Voyager feed updates. YouTube selected channel upload tabs and ma
 recognized. JSON is parsed without execution; known
 hydration assignments at the start of a script are also accepted. Unrelated
 media-shaped objects, liked lists and arbitrary normalized entities are not feeds.
+
+Browser captures can also read a matching TikTok profile's
+`/api/post/item_list/` JSON responses. Responses remain in memory and must declare
+success; each item still needs the requested author's identity. Response bodies,
+request headers and query strings are not added to the result. These network
+sources are ignored when include/ignore selectors are supplied, because a JSON
+response cannot prove membership in the selected DOM subtree. Native networking
+can be selected with the example above; it does not guarantee TikTok will expose
+posts or accept the capture.
+
+To try this from a source checkout before installing a release, run:
+
+```bash
+node cli/index.js extract posts 'https://www.tiktok.com/@oliverjessner' --mode browser --browser-transport native --json --verbose
+```
 
 The extractor reads the supplied snapshot without fetching each post or media
 target. It does not scroll, paginate, sort, or select the latest post. `auto`
@@ -1115,6 +1134,7 @@ See [Social support](SOCIAL_SUPPORT.md) for implemented patterns and fixtures an
 | `--list`                       | URLs/selected values, one per line, for every extraction type |
 | `--urls-only`                  | Alias for `--list` |
 | `--mode auto\|http\|browser`   | Default `auto`: HTTP first, optional browser fallback                          |
+| `--browser-transport guarded\|native` | Default `guarded`: forward browser resources through Node; `native` uses Chromium HTTPS networking through a validating local CONNECT proxy |
 | `--consent reject\|accept\|off` | Default `reject`: reject optional cookies; explicitly accept all, or disable generic consent interaction |
 | `--timeout <ms>`               | Positive milliseconds per request/phase; default 30000                         |
 | `--user-agent <text>`          | HTTP and browser user agent; default `fetchary/2.0`                            |
@@ -1130,13 +1150,30 @@ See [Social support](SOCIAL_SUPPORT.md) for implemented patterns and fixtures an
 | `--insecure`                   | Skip TLS certificate and hostname verification; this is the default |
 | `--secure`                     | Require TLS certificate and hostname verification for this extraction, analysis or login |
 | `--quiet`                      | Suppress successful output, keeping errors on stderr                           |
-| `--verbose`                    | Print operation/mode diagnostics on stderr                                     |
+| `--verbose`                    | Print operation/mode diagnostics and safe failure details on stderr             |
 | `--no-color`                   | Accepted for compatibility; output already has no ANSI colors                  |
 | `--help`, `--version`          | Print help/version without extracting                                          |
 
 Value options support both `--option value` and `--option=value`. Use `--` to
 end option parsing. Unknown options and operation-specific options used with the
 wrong type are rejected. There is no data-directory or monitoring configuration.
+
+`--browser-transport native` affects the browser phase only; HTTP-only extraction
+keeps its existing transport. With `--mode browser`, native capture navigates
+directly without a mandatory Node HTTP preflight. With `--mode auto`, the existing
+HTTP-first fallback rules still apply. Native browser requests require HTTPS,
+including resources and redirects, and use Chromium's own TLS/HTTP stack through
+a temporary loopback CONNECT proxy. The proxy validates DNS destinations and
+connects to the checked IP address; it does not decrypt the browser's TLS traffic.
+The injected library `fetch` transport is not used for those browser requests.
+Contexts, cookies and the proxy are isolated for each native capture and closed
+afterward. No installed browser profile is opened or changed. Passive tracker
+analysis keeps its existing guarded document-only policy. Native captures bypass
+the page cache, including parsed API responses.
+Native captures deny downloads, WebSocket connections and EventSource streams. Workers, service
+workers, popups and child frames that create another browser target are not
+supported; creating one aborts the capture rather than leaving its network
+traffic outside the page's resource accounting.
 
 `--block-resource-type` accepts `image`, `font`, `media`, `stylesheet`, `script`,
 `xhr`, `fetch`, `eventsource`, `websocket`, `manifest`, and `other`. For example,
@@ -1297,8 +1334,10 @@ the account. Sites requiring localStorage/IndexedDB tokens or rejecting automate
 browsers may remain unavailable. Those stores and saved passwords are not
 exported. An empty/expired cookie set fails without replacing a previous session.
 `--session` conflicts with `--cookies`, `--cookies-from-browser` and a library
-Cookie header. It works with every extraction type and `analyse`, and bypasses
-both completed and in-flight capture caches.
+Cookie header. It works with every extraction type and `analyse`. Outside
+LinkedIn it bypasses both completed and in-flight capture caches. LinkedIn can
+share compatible in-flight work; the CLI never retains authenticated completed
+captures across commands.
 
 `sessions` prints session names, origins and active cookie counts; `--json` adds
 save timestamps and total counts. Cookie values are never printed. It accepts
@@ -1431,8 +1470,10 @@ JavaScript-readable cookies during that run.
 Custom browser launchers must implement `browser.createBrowserContext()` with
 `setCookie()`, `newPage()` and `close()`.
 
-Cookie-file captures bypass both global and private-client page caches and
-in-flight sharing across independent operations. `analyse` still shares its
+Outside LinkedIn, cookie-file captures bypass both global and private-client page caches and
+in-flight sharing across independent operations. LinkedIn private library clients
+can reuse captures with matching cookie contents and request options; CLI
+commands retain no authenticated completed-page cache. `analyse` still shares its
 capture within that one report. File contents are reread on every operation,
 so replacing an export or letting it expire cannot reuse an old authenticated
 snapshot. Combining a cookie file with an explicit Cookie request header is
@@ -1527,10 +1568,79 @@ See the [library price reference](LIBRARY.md#product-prices) for the complete
 schema, matching and conflicting fixtures, normalization rules, visibility
 qualifications and external tracking guidance.
 
+## LinkedIn request control
+
+LinkedIn and its `licdn.com` resources share request limits across HTTP,
+redirects, guarded browser resources and native browser captures. Defaults are
+one in-flight request, a 1000 ms admission interval and 30 requests per rolling
+minute. An extraction gets at most 3 combined attempts (including retries and
+automatic fallback), 100 requests and 120 seconds including waits. These are
+conservative Fetchary defaults, not published LinkedIn website quotas.
+
+`Retry-After` seconds or HTTP dates are respected even beyond the local 60-second
+backoff cap. Otherwise retries use exponential backoff starting at 5 seconds,
+with 50–100% equal jitter. Two consecutive restrictions pause the lane for at
+least 60 seconds; denial/challenge also imposes that pause. Recovery admits a
+single probe. Login, permission, challenge and HTTP 999 failures do not trigger
+automatic retries or another transport/profile.
+Known optional LinkedIn Insight scripts and collect pixels are omitted before
+admission, including on unrelated pages, so they cannot propagate a LinkedIn
+pause to that page's advertising resources.
+
+Independent CLI commands coordinate through `~/.fetchary/limits/linkedin-web.json`,
+using the existing crash-recoverable file lock and atomic writes. It stores only
+timing, quota and lease state, without access credentials or page contents.
+Known cooldowns survive restarts. `FETCHARY_LINKEDIN_STATE_DIR` changes this
+directory; use the same path for all participating commands. Changing request
+profiles, `--profile-dir`, session names or URL variants does not clear it.
+Stale leases expire at their operation deadline. Corrupt state fails closed.
+
+`--linkedin-policy <file>` accepts a JSON object of at most 16 KiB with numeric
+options from the [library policy table](LIBRARY.md#linkedin-request-control).
+For example, save this as `linkedin-policy.json`:
+
+```json
+{ "concurrency": 1, "minIntervalMs": 1500, "maxElapsedMs": 180000 }
+```
+
+```bash
+fetchary extract social-insights https://www.linkedin.com/in/oliverjessner --session linkedin --linkedin-policy linkedin-policy.json --json
+```
+
+All processes sharing the state directory must use the same concurrency,
+interval and rolling-window settings. A mismatch fails while previous leases or
+window entries are active. Policy files cannot change `stateDir`; configure the
+environment consistently. Policy changes preserve cooldowns. No API daily-reset
+rule is applied to website requests.
+
+LinkedIn uses the stable `fetchary-native` profile by default; explicit profile
+or rotation options still apply, pinned for the whole extraction. Explicit
+guarded browser mode goes directly to browser capture with the built-in launcher;
+custom guarded launchers retain their HTTP evidence preflight. Auto fallback replays its
+captured HTTP document instead of fetching the document again. Matching
+profile-owned Voyager feed JSON can supply structured posts alongside DOM and
+embedded JSON; no scrolling or pagination is added.
+
+JSON results retain existing fields and add `linkedin.state`, `nextAction`,
+`retryAt` (epoch milliseconds when known), `final` and request/retry/wait
+diagnostics. States distinguish extracted/partial/missing data, rate limiting,
+login, permissions, challenge, denial, network/server failures and exhausted
+budgets. HTTP 200 login/challenge content is not successful data. Insights retain
+their existing `blocked`/`login_required`/unavailable result contract. An empty
+post list does not prove there are no posts. `cache` still identifies a completed
+hit and its age; `deduplicated: true` identifies an in-flight joiner. Plain output
+keeps its existing format; `--verbose` errors include safe LinkedIn details.
+
+The [implementation audit](audits/linkedin-control-2026-12-11.md) records the
+observed HTTP 999 block and live-verification limits.
+
 ## Capture, network access, and cache
 
-`http` uses only the server response. `browser` performs HTTP capture and renders
-HTML through Chromium; non-HTML responses skip rendering. `auto` starts with HTTP
+`http` uses only the server response. With the default guarded transport,
+`browser` performs HTTP capture and renders HTML through Chromium, except for
+LinkedIn's direct guarded browser capture; non-HTML
+responses skip rendering. Explicit native browser capture navigates directly
+with Chromium. `auto` starts with HTTP
 and falls back for strong consent-wall evidence, JavaScript shells, missing selectors/lists on scripted pages,
 missing favicon/avatar candidates, or incomplete insights on scripted pages.
 It does not launch Chromium for usable static content or to bypass access walls.
@@ -1540,12 +1650,14 @@ The browser waits for `load`, then the post-load wait, rather than network idle.
 Private, loopback, link-local, reserved/internal targets and embedded URL
 credentials are rejected by default. DNS answers, redirect targets, browser
 navigation, and browser resources are checked. Native HTTP connections use
-validated DNS addresses. Browser requests are fulfilled by the guarded transport;
-direct browser networking is disabled through a deny proxy. Local opt-in is for
+validated DNS addresses. By default, browser requests are fulfilled by the guarded
+transport and direct browser networking is disabled through a deny proxy. The
+opt-in native transport permits HTTPS tunnels only through its validating local
+CONNECT proxy, using the checked IP address for the outgoing connection. Local opt-in is for
 trusted inputs and also applies to resources and redirects. No proxy rotation,
 authentication, CAPTCHA solving, or headless user-agent disguise is performed.
-Browser POST bodies retain their original bytes, including gzip-compressed API
-requests, and still pass through the same guarded transport.
+Guarded browser POST bodies retain their original bytes, including gzip-compressed
+API requests. In native mode Chromium sends the request body itself.
 
 Timeouts, cancellation (library `signal`), response limits, and redirect limits
 also apply to auxiliary requests. Up to ten redirects are followed; cross-origin
@@ -1553,7 +1665,12 @@ redirects strip Authorization, Cookie, Proxy-Authorization and caller-supplied
 headers (except the user agent). Caller headers are scoped to the original origin
 for auxiliary/browser requests as well. The
 rendered DOM has the same byte limit; total fetched browser resources are limited
-to four times that limit. Invalid or incomplete captures are not retained.
+to four times that limit. Native captures also monitor CDP response-data accounting
+and declared Content-Length, aborting when a resource or total budget is exceeded.
+CDP reports decoded bytes after delivery; the browser can receive additional bytes
+before the event is handled. Native limits therefore do not guarantee a strict
+cutoff before excess data reaches Chromium.
+Invalid or incomplete captures are not retained.
 
 The per-response limit also applies to browser scripts and other resources, not
 only to the final HTML. Large application bundles can exceed the default 45 MiB
@@ -1568,7 +1685,7 @@ fetchary extract social-insights https://youtube.com/@oliverjessner --follower -
 This sets 64 MiB per response and for the rendered DOM, with an aggregate browser
 resource budget of 256 MiB. The default is 45 MiB per response/DOM and 180 MiB
 for the aggregate browser resource budget.
-The JSON error format and browser exit code 4 are unchanged. Subresource URLs
+The default JSON error format and browser exit code 4 are unchanged. Subresource URLs
 and query strings are retained in the library cause chain, rather than copied
 into the top-level CLI error message.
 
@@ -1577,6 +1694,7 @@ Compatible page captures share a process-local, RAM-only cache, with a default
 Expiration is lazy; LRU eviction bounds memory, with no background refresh or
 cleanup timer. Simultaneous compatible calls share in-flight work. HTTP and
 browser cache entries remain separate. Separate CLI executions start empty.
+Native browser captures bypass this cache entirely.
 `cache: { hit, ageMs, ttlMs }` appears in JSON; plain output has no cache diagnostics.
 `capturedAt` preserves the snapshot time, while `extractedAt` is the result time.
 The [library](LIBRARY.md#capture-cache) exposes TTL overrides, disabling, clients,
@@ -1633,5 +1751,20 @@ directories are neither read nor deleted.
 | 5    | No accessible favicon or avatar                                                    |
 
 Errors go to stderr. With `--json`, their shape is
-`{ "error": "Fetchary…Error", "message": "…" }`. There is no change-detection
-exit code. Historical application data requires no migration for extraction.
+`{ "error": "Fetchary…Error", "message": "…" }`.
+Adding `--verbose` includes recognized failure details when available:
+`phase`, `status`, `code`, `reason`, `operation`, and `targetType`. With `--json`, these are
+optional fields on the same error object. Plain verbose output appends a
+`Details: { ... }` line after the normal error message. For example, a failed
+native browser connection can report `reason: "net::ERR_TUNNEL_CONNECTION_FAILED"`;
+a protocol failure can report `operation: "Browser.setDownloadBehavior"`. If a
+native capture rejects an additional browser target, `targetType` identifies its
+recognized type, such as `worker` or `iframe`, without exposing its ID or URL.
+Details use bounded cause inspection and allowlisted values. They do not print
+raw causes, stack traces, headers, cookies, tokens, response bodies or additional
+request URLs. Authenticated errors retain the existing redaction boundary.
+Verbose output does not change the command's exit code. Without `--verbose`,
+the two-field JSON shape remains unchanged.
+
+There is no change-detection exit code. Historical application data requires no
+migration for extraction.

@@ -121,4 +121,13 @@ function read(root, ctx) {
   });
 }
 
-module.exports = { read };
+function readPostResponse(root, ctx) {
+  if (!object(root) || !Array.isArray(root.itemList)) return;
+  const statuses = [root.status_code, root.statusCode].filter(value => value !== undefined);
+  if (!statuses.length || statuses.some(value => value !== 0)) return;
+  // Only the capture layer's selected user-post endpoint can supply this
+  // shape. Generic scripts still need a named TikTok hydration container.
+  read({ __DEFAULT_SCOPE__: { 'webapp.user-post': { statusCode: 0, itemList: root.itemList } } }, ctx);
+}
+
+module.exports = { read, readPostResponse };

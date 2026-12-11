@@ -36,6 +36,8 @@ const { extractPrices, normalizePriceContext } = require('./price');
 const { consentMetadata } = require('../capture/consent-wall');
 const { createJobRegistry } = require('../jobs');
 const { snapshot } = require('../jobs/snapshot');
+const { ensureLinkedInOperation, operationKey, waitKey, linkedInError } = require('../capture/linkedin');
+const { isLinkedInUrl, issue: linkedInIssue } = require('../capture/linkedin-response');
 
 const clientCache = Symbol('captureCache');
 const analysisSession = Symbol('analysisSession');
@@ -57,12 +59,15 @@ function extractionOptions(options = {}) {
     lookup: options.lookup, allowPrivateNetwork: options.allowPrivateNetwork, insecure: options.insecure ?? true,
     timeout: options.timeout ?? 30_000, userAgent: options.userAgent ?? 'fetchary/2.0',
     browserUserAgent: options.userAgent ?? 'fetchary/2.0', mode: options.mode ?? 'auto',
+    browserTransport: options.browserTransport ?? 'guarded',
     consent: options.consent === undefined ? 'reject' : options.consent,
     waitAfterLoadMs: parseWaitAfterLoad(options.waitAfterLoad), maxResponseBytes: options.maxResponseBytes ?? 45 * 1024 * 1024,
     cacheTtlMs: validateCacheTtl(options.cacheTtlMs), captureCache: options[clientCache],
     blockedResourceTypes: options.blockedResourceTypes === undefined ? [] : options.blockedResourceTypes,
+    linkedinOperation: options[operationKey], [waitKey]: options[waitKey],
   };
   if (!['auto','http','browser'].includes(settings.mode)) throw new FetcharyValidationError('mode must be auto, http or browser');
+  if (!['guarded','native'].includes(settings.browserTransport)) throw new FetcharyValidationError('browserTransport must be guarded or native');
   if (!['reject','accept','off'].includes(settings.consent)) throw new FetcharyValidationError('consent must be reject, accept or off');
   for (const name of ['fetch','launchBrowser','lookup']) if (settings[name] !== undefined && typeof settings[name] !== 'function') throw new FetcharyValidationError(`${name} must be a function`);
   if (!Number.isFinite(settings.timeout) || settings.timeout <= 0) throw new FetcharyValidationError('timeout must be greater than zero');
@@ -98,8 +103,9 @@ async function operationSettings(url, options) {
   try {
     settings.signal?.throwIfAborted();
     const target = new URL(url);
+    const stableLinkedIn = isLinkedInUrl(url) && ['profile', 'profiles', 'profileRotation'].every(key => options[key] === undefined);
     const resolution = options[resolvedRequestProfile] || await (options[profileManagerOption] || sharedProfileManager)
-      .resolve({ ...options, authenticated: Boolean(target.username || target.password) });
+      .resolve({ ...options, ...(stableLinkedIn ? { profileRotation: 'off' } : {}), authenticated: Boolean(target.username || target.password) });
     settings[resolvedRequestProfile] = resolution;
     return applyProfileOptions(settings, resolution, options);
   } catch (error) {
@@ -139,6 +145,7 @@ function pageHtml(page) { return page.renderedHtml ?? page.rawHtml ?? page.rawBo
 function pageDocument(page) { return parseHTML(pageHtml(page)).document; }
 
 function accessStatus(page, visibleOnly = false) {
+  if (page.accessIssue) return page.accessIssue.state === 'login_required' ? 'login_required' : 'blocked';
   const document = pageDocument(page);
   const present = selector => [...document.querySelectorAll(selector)].some(element => !visibleOnly || isVisible(element));
   const title = document.querySelector('title')?.textContent || '';
@@ -170,13 +177,28 @@ function fallbackNeeded(page, result, type, settings) {
   return scripts && (!text || /id=["'](?:root|app|__next)["']/i.test(html) && text.length < 40);
 }
 
+function linkedInExtractionState(page, result, type) {
+  if (page.accessIssue) return page.accessIssue.state;
+  const data = result.data;
+  if (type === 'social-insights') return data.status === 'available' ? 'extracted' : data.status === 'partial' ? 'partial' : 'extraction_failed';
+  let valid;
+  if (type === 'selector') valid = data.matched;
+  else if (type === 'metadata') valid = ['title', 'description', 'canonical', 'language', 'publishedAt', 'modifiedAt'].some(key => data[key]) || data.authors?.length;
+  else if (type === 'structured-data') valid = data.jsonLd.length || data.microdata.length;
+  else if (Array.isArray(data)) valid = data.length;
+  else valid = typeof data === 'string' ? data.trim() : data;
+  return valid ? 'extracted' : 'extraction_failed';
+}
+
 async function withCapture(url, options, type, operation) {
   const requestedUrl = validateUrl(url);
   const settings = await operationSettings(requestedUrl, options);
   if (settings.cookieFile || settings.cookiesFromBrowser || settings.session) settings.cookieJar = options[sessionCookies] || await loadSessionCookies(settings, requestedUrl);
   settings.passiveTrackerCapture = type === 'tracker-intelligence';
+  settings.capturePostResponses = type === 'posts';
   settings.headerOrigin = new URL(requestedUrl).origin;
   settings.scopedHeaderNames = scopedHeaders(settings, options);
+  const linkedInOperation = ensureLinkedInOperation(settings, requestedUrl);
   const session = options[analysisSession];
   const capture = session || new CaptureManager(settings);
   settings.observeResource = event => capture.recordResource(event);
@@ -188,32 +210,49 @@ async function withCapture(url, options, type, operation) {
       if (transportUrl !== requestedUrl) source.transportUrl = transportUrl;
     }
     page = await capture.capture(source);
+    if (page.accessIssue && !['posts', 'social-insights'].includes(type)) throw linkedInError(page.accessIssue, linkedInOperation);
     let result;
     try { result = await operation(page, settings); } catch (error) {
       if (!(error instanceof FetcharyNotFoundError) || settings.mode !== 'auto' || !shouldRender(page.contentType) || accessStatus(page)) throw error;
     }
     if (settings.mode === 'auto' && (!result || fallbackNeeded(page, result, type, settings))) {
+      linkedInOperation?.fallback();
       capture.noteFallback(page.consent?.detected ? 'consent_wall' : !result ? 'not_found' : type === 'social-insights' ? 'incomplete_social_insights' : `missing_${type}_content`);
       let rendered;
       try { rendered = await capture.capture({ ...source, captureMode: 'browser', httpCapture: page }); }
       catch (error) {
         // Optional rendering must not discard public metrics already read from
         // HTTP. Explicit browser captures and entirely unavailable results fail.
-        if (type !== 'social-insights' || result?.data.status !== 'partial' || !(error instanceof FetcharyBrowserError) || [401,403,429].includes(error.status)) throw error;
+        if (type !== 'social-insights' || result?.data.status !== 'partial' || !(error instanceof FetcharyBrowserError) || error.linkedin || [401,403,429].includes(error.status)) throw error;
       }
       if (rendered) {
         page = rendered;
+        if (page.accessIssue && !['posts', 'social-insights'].includes(type)) throw linkedInError(page.accessIssue, linkedInOperation);
         result = await operation(page, settings);
       }
     }
     settings.signal?.throwIfAborted();
-    return { ...pageMetadata(page), type, ...result };
+    let linkedin;
+    if (linkedInOperation) {
+      const state = linkedInExtractionState(page, result, type);
+      linkedin = { ...page.accessIssue, state, final: true, ...linkedInOperation.diagnostics() };
+      if (state === 'extraction_failed') linkedin.nextAction = 'inspect_response';
+      linkedInOperation.extraction(state, page.cache.hit);
+    }
+    return { ...pageMetadata(page), type, ...result, ...(linkedin ? { linkedin } : {}) };
   } catch (error) {
+    linkedInOperation?.extraction('extraction_failed');
+    if (linkedInOperation && !error.linkedin && [FetcharyFetchError, FetcharyBrowserError, FetcharyNotFoundError].some(Type => error instanceof Type)) {
+      const network = error.cause?.message === 'native browser resource request failed';
+      error.linkedin = linkedInOperation.access(linkedInIssue(error instanceof FetcharyNotFoundError ? 'extraction_failed'
+        : network ? 'network_error' : 'unknown_response', error.status)).linkedin;
+      await linkedInOperation.persistence;
+    }
     if (settings.signal?.aborted) {
       error = new FetcharyFetchError('extraction aborted', { url: requestedUrl, cause: settings.signal.reason });
       if (!settings.cookieJar) throw error;
     }
-    if (settings.cookieJar) error = sanitizeCookieError(error);
+    if (settings.cookieJar || linkedInOperation && ['authorization', 'cookie', 'proxy-authorization'].some(name => new Headers(settings.headers).has(name))) error = sanitizeCookieError(error);
     if (error instanceof FetcharyFetchError || error instanceof FetcharyBrowserError) {
       error.profile = profileMetadata(settings, error instanceof FetcharyBrowserError ? 'browser' : 'http');
     }
@@ -234,6 +273,7 @@ async function analyse(url, options = {}) {
   if (settings.cookieFile || settings.cookiesFromBrowser || settings.session) settings.cookieJar = await loadSessionCookies(settings, requestedUrl);
   settings.headerOrigin = new URL(requestedUrl).origin;
   settings.scopedHeaderNames = scopedHeaders(settings, options);
+  ensureLinkedInOperation(settings, requestedUrl);
   const session = createCaptureSession(requestedUrl, settings);
   const methods = { favicon: extractFavicon, links: extractLinks, 'social-links': extractSocialLinks,
     emails: extractEmails, telephone: extractTelephone, images: extractImages, documents: extractDocuments,
@@ -246,7 +286,7 @@ async function analyse(url, options = {}) {
     const settled = await Promise.allSettled(entries.map(async ([type, method]) => {
       const sectionStarted = performance.now();
       try { return await method(requestedUrl, { ...options, binary: false, [analysisSession]: session,
-        [resolvedRequestProfile]: settings[resolvedRequestProfile], [sessionCookies]: settings.cookieJar }); }
+        [resolvedRequestProfile]: settings[resolvedRequestProfile], [sessionCookies]: settings.cookieJar, [operationKey]: settings.linkedinOperation }); }
       finally { sections[type] = performance.now() - sectionStarted; }
     }));
     if (settings.signal?.aborted) throw new FetcharyFetchError('analysis aborted', { url: requestedUrl, cause: settings.signal.reason });
@@ -448,7 +488,8 @@ function extractLinkCollection(url, options, type) {
   const ignoreSelectors = validateSelectors(options.ignoreSelectors ?? [], 'ignore');
   return withCapture(url, options, type, (page, settings) => {
     const filters = { includeSelectors, ignoreSelectors, maxResponseBytes: options.maxResponseBytes,
-      ...(type === 'posts' ? { requestedUrl: page.requestedUrl, maxResponseBytes: settings.maxResponseBytes } : {}) };
+      ...(type === 'posts' ? { requestedUrl: page.requestedUrl, maxResponseBytes: settings.maxResponseBytes,
+        postResponses: page.postResponses } : {}) };
     if (type === 'links') {
       const sitemap = sitemapLinks(pageHtml(page), pageMetadata(page).finalUrl, filters);
       if (sitemap !== null) return { data: sitemap, links: sitemap };
@@ -532,13 +573,14 @@ async function extractSocialInsights(url, options = {}) {
     }
     return { data, vendor: data.platform, followers: data.metrics.followers ?? data.metrics.subscribers };
   }).catch(error => {
-    if (!(error instanceof FetcharyFetchError || error instanceof FetcharyBrowserError) || ![401,403,429].includes(error.status)) throw error;
+    if (!(error instanceof FetcharyFetchError || error instanceof FetcharyBrowserError) || !error.linkedin && ![401,403,429].includes(error.status)) throw error;
     const requestedUrl = validateUrl(url);
-    const data = insightBuilder(requestedUrl).finish(error.status === 401 ? 'login_required' : 'blocked');
+    const data = insightBuilder(requestedUrl).finish(error.linkedin?.state === 'login_required' || error.status === 401 ? 'login_required' : error.linkedin && !['rate_limited','access_denied','challenge','permission_denied'].includes(error.linkedin.state) ? 'extraction_error' : 'blocked');
     return { requestedUrl, finalUrl: requestedUrl, rawFinalUrl: requestedUrl, extractedAt: new Date().toISOString(), capturedAt: null,
-      captureMode: error instanceof FetcharyBrowserError ? 'browser' : 'http', status: error.status, contentType: null, dismissedOverlays: [], cache: { hit: false, ageMs: 0, ttlMs: validateCacheTtl(options.cacheTtlMs) },
+      captureMode: error instanceof FetcharyBrowserError ? 'browser' : 'http', status: error.status ?? 0, contentType: null, dismissedOverlays: [], cache: { hit: false, ageMs: 0, ttlMs: validateCacheTtl(options.cacheTtlMs) },
       consent: consentMetadata({ detected: false, provider: null }, options.consent ?? 'reject'),
       ...(error.profile ? { profile: structuredClone(error.profile) } : {}),
+      ...(error.linkedin ? { linkedin: { ...error.linkedin } } : {}),
       type: 'social-insights', data, vendor: data.platform, followers: null };
   });
 }
@@ -561,9 +603,9 @@ function createExtractor(options = {}) {
   let defaults = { ...options, ...validateProfileOptions(options), headers: settings.headers, blockedResourceTypes: settings.blockedResourceTypes };
   defaults.domainOptions = domainRules(options.domainOptions, defaults, extractionOptions);
   const jobs = createJobRegistry({ maxCompletedJobs: options.maxCompletedJobs,
-    execute: (task, signal) => task.extractionType === 'analyse'
-      ? analyse(task.url, { ...task.options, signal })
-      : extract(task.url, { ...task.options, type: task.extractionType, signal }),
+    execute: (task, signal, wait) => task.extractionType === 'analyse'
+      ? analyse(task.url, { ...task.options, signal, [waitKey]: wait })
+      : extract(task.url, { ...task.options, type: task.extractionType, signal, [waitKey]: wait }),
   });
   const client = {
     clearCache: () => cache.clear(),
