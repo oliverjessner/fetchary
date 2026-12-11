@@ -84,11 +84,14 @@ class BrowserCapture {
     const key = JSON.stringify([options.browserLanguage || null, options.insecure !== false]);
     let record = native ? null : this.browserPool.get(key);
     if (!record) {
-      record = { browser: null, claimed: false, closed: false };
+      record = { browser: null, claimed: false, closed: false, controller: new AbortController() };
       this.browserRecords.add(record);
       if (!native) this.browserPool.set(key, record);
       record.promise = Promise.resolve()
-        .then(() => this.launch({ headless: true, acceptInsecureCerts: options.insecure !== false, timeout: options.timeout, signal: options.signal, args: ['--disable-background-networking', '--disable-quic', `--proxy-server=${native ? options.nativeProxyUrl : 'http://127.0.0.1:9'}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(options.browserLanguage ? [`--lang=${options.browserLanguage}`] : [])] }))
+        // Puppeteer's launch signal owns the entire process, including after
+        // launch. Guarded captures share that process but cancel only their own
+        // page/context; native captures have a dedicated process and proxy.
+        .then(() => this.launch({ headless: true, acceptInsecureCerts: options.insecure !== false, timeout: options.timeout, signal: native ? options.signal : record.controller.signal, args: ['--disable-background-networking', '--disable-quic', `--proxy-server=${native ? options.nativeProxyUrl : 'http://127.0.0.1:9'}`, '--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', ...(options.browserLanguage ? [`--lang=${options.browserLanguage}`] : [])] }))
         .then(browser => { record.browser = browser; return browser; })
         .catch(cause => {
           if (this.browserPool.get(key) === record) this.browserPool.delete(key);
@@ -391,6 +394,7 @@ class BrowserCapture {
           this.browserRecords.delete(record);
           record.closed = true;
           try { await browser.close(); } catch {}
+          finally { record.controller.abort(); }
         }
       }
       await nativeProxy?.close();
@@ -406,7 +410,9 @@ class BrowserCapture {
       record.closed = true;
       if (record.browser) {
         try { await record.browser.close(); } catch {}
+        finally { record.controller.abort(); }
       } else {
+        record.controller.abort();
         // A custom launcher may ignore cancellation. Close a late result without
         // making the already aborted capture wait for an unresolved launcher.
         record.promise.then(late => late.close()).catch(() => {});

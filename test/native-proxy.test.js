@@ -126,6 +126,22 @@ test('native proxy does not forward ordinary HTTP proxy requests', { timeout: 50
   assert.equal(calls.length, 0);
 });
 
+test('parser-rejected CONNECT syntax returns a bounded error without credentials or outbound traffic', { timeout: 5000 }, async t => {
+  const { proxy, calls } = await fixture(t);
+  const target = new URL(proxy.url);
+  const socket = net.connect({ host: target.hostname, port: Number(target.port) });
+  t.after(() => socket.destroy());
+  await once(socket, 'connect');
+  let response = '';
+  socket.on('data', chunk => { response += chunk.toString('ascii'); });
+  const closed = once(socket, 'close');
+  socket.write('CONNECT user:PRIVATE_CONNECT_VALUE@public.example.test:443 HTTP/1.Z\r\nHost: public.example.test:443\r\n\r\n');
+  await closed;
+  assert.equal(response, 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  assert.doesNotMatch(response, /PRIVATE_CONNECT_VALUE|public\.example\.test/);
+  assert.equal(calls.length, 0);
+});
+
 test('explicit private-network opt-in permits a private CONNECT target', { timeout: 5000 }, async t => {
   const { proxy, calls } = await fixture(t, { allowPrivateNetwork: true });
   assert.equal((await connectTo(t, proxy, '127.0.0.1:443')).response.statusCode, 200);

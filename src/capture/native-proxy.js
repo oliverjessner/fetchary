@@ -28,7 +28,13 @@ async function createNativeProxy(options = {}) {
     return socket;
   };
   server.on('connection', track);
-  server.on('clientError', (error, socket) => socket.destroy());
+  server.on('clientError', (error, socket) => {
+    // Node can reject malformed CONNECT syntax before emitting 'connect'.
+    // Return the same bounded failure shape without reflecting request bytes.
+    if (socket.writable && !socket.destroyed && !socket.writableEnded) {
+      socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () => socket.destroy());
+    } else socket.destroy();
+  });
   server.on('connect', (request, client, head) => {
     let remote;
     let connected = false;

@@ -174,6 +174,23 @@ consent, vendor and browser-job tests, plus a native-proxy malformed-CONNECT
 fixture reporting socket reset. This task does not claim those baseline checks
 were green.
 
+### Publish-check follow-up
+
+The subsequent 3.2.1 publish check exposed the same browser-context failure.
+Its cause was the guarded pool passing a capture's AbortSignal to Puppeteer's
+process launcher: normal capture cleanup killed the reused Chromium process.
+The pool now owns its launch lifetime, while individual captures still cancel
+their own pages/contexts. Dedicated native processes retain per-capture cleanup.
+A second fix returns bounded HTTP 400 responses for parser-rejected CONNECT
+requests without reflecting credentials or opening outbound connections.
+
+Verification after these fixes: **94/94 focused browser tests**, **15/15 proxy
+tests**, and **1037/1037 tests in `npm test`**, with zero failures, cancellations
+or skips. The earlier 69 failures are resolved in this later run. Four new tests
+cover pooled-process lifetime, independent cancellation, late-launch cleanup and
+the malformed-request response. Syntax and whitespace checks passed. No live
+LinkedIn recheck or publication was performed as part of this follow-up.
+
 ## Improvement and limits of comparison
 
 Controlled fixtures prove two compatible parallel requests can share one

@@ -39,13 +39,13 @@ test('device-only custom settings retain the browser default viewport', async ()
   assert.deepEqual(applied, { width: 1000, height: 700, deviceScaleFactor: 2, hasTouch: true });
 });
 
-function mockBrowser({ fail, pendingContext } = {}) {
+function mockBrowser({ fail, pendingContext, pendingNavigation } = {}) {
   const state = { launches: 0, contexts: 0, contextCloses: 0, pageCloses: 0, browserCloses: 0, navigation: 0 };
   state.context = () => {
     state.contexts++;
     return { close: async () => { state.contextCloses++; }, newPage: async () => ({
       setUserAgent: async () => {}, setViewport: async () => { if (fail === 'settings') throw new Error('bad viewport'); },
-      goto: async () => { state.navigation++; if (fail === 'navigation') throw new Error('navigation failed'); },
+      goto: async () => { state.navigation++; await pendingNavigation?.(state.navigation); if (fail === 'navigation') throw new Error('navigation failed'); },
       url: () => basic.url, content: async () => '<p>Rendered</p>', close: async () => { state.pageCloses++; },
     }) };
   };
@@ -85,6 +85,63 @@ test('browser-wide language settings use separate browser processes', async () =
     assert.equal(state.contextCloses, 3);
   } finally { await capture.close(); }
   assert.equal(state.browserCloses, 2);
+});
+
+test('completed captures keep the pooled browser alive until its owner closes it', async () => {
+  const state = mockBrowser(); let processClosed = false; let launchSignal;
+  const capture = new BrowserCapture({ getVendors: () => [], launch: async options => {
+    launchSignal = options.signal;
+    // @puppeteer/browsers retains this listener for the process lifetime.
+    launchSignal.addEventListener('abort', () => { processClosed = true; }, { once: true });
+    const browser = await state.launch(); const create = browser.createBrowserContext;
+    browser.createBrowserContext = () => { if (processClosed) throw new Error('Connection closed'); return create(); };
+    return browser;
+  } });
+  try {
+    for (let i = 0; i < 3; i++) await capture.capture(basic);
+    assert.equal(state.launches, 1); assert.equal(state.contextCloses, 3);
+    assert.equal(processClosed, false); assert.equal(launchSignal.aborted, false);
+  } finally { await capture.close(); }
+  assert.equal(launchSignal.aborted, true); assert.equal(state.browserCloses, 1);
+});
+
+test('cancelling one capture does not kill a shared browser or another capture', async () => {
+  let started; let continueOther; let launchSignal;
+  const navigationStarted = new Promise(resolve => { started = resolve; });
+  const otherNavigation = new Promise(resolve => { continueOther = resolve; });
+  const state = mockBrowser({ pendingNavigation: async count => { if (count === 1) started(); else await otherNavigation; } });
+  const capture = new BrowserCapture({ getVendors: () => [], launch: async options => {
+    launchSignal = options.signal;
+    return state.launch();
+  } });
+  const controller = new AbortController();
+  try {
+    const first = capture.capture({ ...basic, signal: controller.signal, waitAfterLoadMs: 10000 });
+    const cancelled = assert.rejects(first);
+    await navigationStarted;
+    const other = capture.capture(basic);
+    controller.abort(); await cancelled;
+    assert.equal(launchSignal.aborted, false);
+    continueOther(); await other;
+    assert.equal(state.launches, 1); assert.equal(state.contextCloses, 2);
+    assert.equal(launchSignal.aborted, false);
+  } finally { continueOther(); await capture.close(); }
+});
+
+test('closing a pool cancels a pending launch and closes a late custom browser', async () => {
+  let started; let deliver; let launchSignal;
+  const launching = new Promise(resolve => { started = resolve; });
+  const pending = new Promise(resolve => { deliver = resolve; });
+  const state = mockBrowser();
+  const capture = new BrowserCapture({ getVendors: () => [], launch: async options => {
+    launchSignal = options.signal; started(); return pending;
+  } });
+  const controller = new AbortController();
+  const result = assert.rejects(capture.capture({ ...basic, signal: controller.signal }));
+  await launching; controller.abort(); await result;
+  await capture.close(); assert.equal(launchSignal.aborted, true);
+  deliver(await state.launch()); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.browserCloses, 1);
 });
 
 test('custom launchers without context support use dedicated processes for concurrent captures', async () => {

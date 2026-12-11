@@ -1,5 +1,8 @@
 # 3.2.1
 
+- Keep reused guarded Chromium processes alive when an individual capture completes or is cancelled. Give the browser pool its own launch lifetime so later contexts do not fail with a closed connection; retain cancellation and cleanup for dedicated native browsers and pending launches.
+- Return a bounded HTTP 400 for parser-rejected CONNECT requests instead of resetting the client connection, without reflecting request data or opening an outbound tunnel.
+
 - Coordinate LinkedIn request concurrency, spacing, budgets, Retry-After, jittered retries and recovery probes across HTTP/browser paths and jobs. Retain CLI cooldowns across processes/restarts, expose policy configuration and safe outcomes, share compatible captures, reuse fallback documents and read matching Voyager feed responses. Add deterministic, process and Chromium regressions; live access remains blocked by observed HTTP 999.
 
 - Add opt-in native Chromium HTTPS networking with `browserTransport: 'native'` and `--browser-transport native`, retaining destination validation through a local CONNECT proxy. Explicit native browser captures do not require an initial Node HTTP request.
