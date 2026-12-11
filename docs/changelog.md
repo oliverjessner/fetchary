@@ -1,4 +1,4 @@
-# Unreleased
+# 3.2.1
 
 - Coordinate LinkedIn request concurrency, spacing, budgets, Retry-After, jittered retries and recovery probes across HTTP/browser paths and jobs. Retain CLI cooldowns across processes/restarts, expose policy configuration and safe outcomes, share compatible captures, reuse fallback documents and read matching Voyager feed responses. Add deterministic, process and Chromium regressions; live access remains blocked by observed HTTP 999.
 
