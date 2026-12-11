@@ -1,6 +1,6 @@
 {
     "name": "fetchary",
-    "version": "3.2.0",
+    "version": "3.2.1",
     "description": "Extract what matters. Semantic web extraction for Node.js and the command line, with optional browser login.",
     "keywords": [
         "web",
