@@ -1,3 +1,7 @@
+# 3.2.2
+
+- updated deps
+
 # 3.2.1
 
 - Keep reused guarded Chromium processes alive when an individual capture completes or is cancelled. Give the browser pool its own launch lifetime so later contexts do not fail with a closed connection; retain cancellation and cleanup for dedicated native browsers and pending launches.
