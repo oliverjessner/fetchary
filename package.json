@@ -1,6 +1,6 @@
 {
     "name": "fetchary",
-    "version": "3.2.1",
+    "version": "3.2.2",
     "description": "Extract what matters. Semantic web extraction for Node.js and the command line, with optional browser login.",
     "keywords": [
         "web",
@@ -59,6 +59,6 @@
         "@oliverj/parse-phone-number": "0.1.1",
         "@puppeteer/browsers": "3.3.0",
         "linkedom": "^0.18.15",
-        "puppeteer-core": "25.19.0"
+        "puppeteer-core": "26.3.0"
     }
 }
