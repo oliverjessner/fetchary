@@ -1,6 +1,7 @@
-# 3.2.2
+# 4.0.0
 
 - updated deps
+- last update of the year
 
 # 3.2.1
 
